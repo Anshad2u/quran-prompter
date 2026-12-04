@@ -24,7 +24,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: node tests/engine.test.ts
       - run: npm run build
+        env:
+          # Quran Lab's production web key (public by design, locked to https://anshad2u.github.io), kept as a repo secret
+          VITE_QURANLAB_KEY: ${{ secrets.VITE_QURANLAB_KEY }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
