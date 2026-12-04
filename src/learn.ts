@@ -48,6 +48,16 @@ export interface LearnDeps {
   dueDaily(): number
   /** The pace was changed from Learn's nudge (Settings shows it). */
   paceChanged?(): void
+  /** Tajweed check (Quran Lab, src/tajweed/ql.ts): a tap for one take, or null when the check is off or not ready.
+   * Its feedback is shown in purple beside Tilawa's coral marks and never changes whether a take passes. */
+  tajweedTap?(startsAt: { surah: number; ayah: number; word: number }, wordCount: (surah: number, ayah: number) => number | undefined): TajTap | null
+}
+export interface TajTap {
+  push(pcm: Float32Array, rate: number): void
+  place(w: { surah: number; ayah: number; word: number }, timeMs: number, spanStart?: { surah: number; ayah: number; word: number } | null, basmala?: boolean): void
+  end(): Promise<{ surah: number; ayah: number; marks: { surah: number; ayah: number; word: number; cls: string; heard: string; expected: string }[] }[]>
+  cancel(): void
+  unchecked: number
 }
 
 const NOTE = "Mistake marks are automatic and can be wrong. They check words, not tajweed, and don't replace a qualified teacher."
@@ -115,6 +125,7 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
   <p id="lrCtx" class="lr-ctx" dir="rtl" lang="ar" aria-hidden="true"></p>
   <div id="lrStep" class="lr-step" dir="rtl" lang="ar"></div>
   <p id="lrSay" class="lr-say" role="status" aria-live="polite"></p>
+  <p id="lrTj" class="lr-tj" aria-live="polite" hidden></p>
   <p id="lrTakes" class="lr-takes" aria-hidden="true"></p>
   <button id="lrGoOn" class="lr-go small" hidden>Continue</button>
   <div class="lr-btns">
@@ -373,7 +384,34 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     e.textContent = String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)])
     return e
   }
-  function clearWordState() { for (const e of wordEls.values()) e.classList.remove('now', 'done', 'rv', 'mk', 'mk-missed', 'mk-different', 'mk-extra', 'mk-skipped', 'lit', 'sus', 'sus-faint') }
+  function clearWordState() {
+    for (const e of wordEls.values()) { e.classList.remove('now', 'done', 'rv', 'mk', 'mk-missed', 'mk-different', 'mk-extra', 'mk-skipped', 'lit', 'sus', 'sus-faint', 'tj'); e.removeAttribute('data-tj') }
+  }
+  // ---------- Tajweed check (purple): Quran Lab's feedback on the same take, shown beside Tilawa's coral marks ----------
+  const TJ_TEXT: Record<string, string> = {
+    vowel_sub: 'a different vowel', vowel_del: 'a vowel left out', vowel_ins: 'an added vowel', short_to_long: 'a short vowel heard long',
+    long_to_short: 'a long vowel heard short', cons_sub: 'a different letter', cons_del: 'a letter left out', word: 'a different sound in this word',
+  }
+  const tjLog: unknown[] = []
+  function showTajweed(checks: Awaited<ReturnType<TajTap['end']>>, unchecked: number) {
+    const line = q('#lrTj')
+    const marks = checks.flatMap((c) => c.marks)
+    for (const m of marks) {
+      const e = wordEls.get(wk(m.ayah, m.word))
+      if (!e) continue
+      e.classList.add('tj')
+      e.dataset.tj = `${TJ_TEXT[m.cls] ?? m.cls}${m.heard ? `: heard ${m.heard} where the ayah has ${m.expected}` : ''}`
+    }
+    if (!checks.length && !unchecked) { line.hidden = true; return }
+    line.hidden = false
+    line.textContent = !checks.length
+      ? 'Tajweed check: this take was not checked (each ayah needs to be recited whole, with a pause at its end).'
+      : marks.length
+        ? `Tajweed check (purple): ${marks.map((m) => `${m.ayah}:${m.word} ${TJ_TEXT[m.cls] ?? m.cls}${m.heard ? ` (heard ${m.heard}, the ayah has ${m.expected})` : ''}`).join('; ')}. Automatic tajweed feedback can be wrong.`
+        : `Tajweed check: nothing to show on ${checks.length === 1 ? 'this ayah' : `these ${checks.length} ayahs`}.`
+    tjLog.push({ turn, checked: checks.map((c) => `${c.surah}:${c.ayah}`), unchecked, marks: marks.map((m) => `${m.cls}@${m.ayah}:${m.word}`) })
+    el.dataset.tjLog = JSON.stringify(tjLog.slice(-40))
+  }
 
   // vanishing first-word cues (pair and cumulative takes): the first word of each ayah shows at first and fades after
   // a clean take; a slip at an ayah brings its cue back. Kept for the whole session (ayah numbers whose cue faded).
@@ -510,6 +548,8 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     guard()
     const id = `L${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
     const s = tw.startMemorization({ surah: t.surah, fromAyah: t.from.ayah, toAyah: t.to.ayah })
+    const tap = deps.tajweedTap?.({ surah: t.surah, ayah: t.from.ayah, word: t.from.word }, (su, ay) => (su === t.surah ? sess?.ayahs.find((a) => a.ayah === ay)?.words.length : undefined)) ?? null
+    q('#lrTj').hidden = true
     const confirmed = new Map<string, CheckerEvent>()
     let furthest: Ref | null = null
     let reachedAt = 0
@@ -525,6 +565,7 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
       }
       if (e.type !== 'position' || e.state !== 'locked') return
       const best = e.observed[0]?.word
+      if (best && tap) tap.place(best, e.timeMs, e.observed[0].span?.start ?? null, e.observed[0].prefix === 'basmala')
       if (!best || !inTarget(t, best)) return
       if (!furthest || cmp(best, furthest) > 0) furthest = { ayah: best.ayah, word: best.word }
       lightTo(t, furthest, 'done')
@@ -539,7 +580,7 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     activity = 'recite'
     const t0 = performance.now()
     mic!.onLevel = (db) => { if (db > SPEECH_DB) { heard = true; lastSpeech = performance.now() } }
-    mic!.target = (pcm, rate) => { void s.pushAudio(pcm, rate).catch(() => {}) }
+    mic!.target = (pcm, rate) => { void s.pushAudio(pcm, rate).catch(() => {}); tap?.push(pcm, rate) }
     let ended: TakeResult['ended'] = 'timeout'
     try {
       for (;;) {
@@ -553,7 +594,7 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
       }
     } catch (e) {
       mic!.target = null; mic!.onLevel = null; setMic(false); activity = null
-      off(); s.dispose()
+      off(); s.dispose(); tap?.cancel()
       throw e
     }
     mic!.target = null
@@ -564,6 +605,11 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     void pill.set('wait')
     try { await Promise.race([s.end(), new Promise((r) => setTimeout(r, 6000))]) } catch { /* ended */ }
     off(); s.dispose()
+    if (tap) {
+      // Quran Lab's check of the same take: shown in purple; it never changes whether the take passes
+      const checks = await Promise.race([tap.end(), new Promise<null>((r) => setTimeout(() => r(null), 10000))])
+      if (checks) showTajweed(checks, tap.unchecked); else tap.cancel()
+    }
     const marks = [...confirmed.values()]
     const reached = !!furthest && cmp(furthest, t.to) >= 0
     const override = ended === 'ok'

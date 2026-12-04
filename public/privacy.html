@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Privacy · Quran Prompter</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #000; color: #f3efe6; }
+  body { max-width: 720px; margin: 0 auto; padding: 24px 18px 60px; line-height: 1.6; font-size: 16px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 28px 0 6px; }
+  p, li { color: #d9d4ca; }
+  .muted { color: #8a959d; font-size: 14px; }
+  a { color: #ffcf5a; }
+</style>
+</head>
+<body>
+<h1>Privacy</h1>
+<p class="muted">Quran Prompter · last updated 4 December 2026</p>
+
+<p>Quran Prompter is a free web app with no account and no server of its own. It is a static site on GitHub Pages. This page says what happens to your data when you use it.</p>
+
+<h2>Your recitation</h2>
+<ul>
+  <li><b>Following your place and word marks (Tilawa).</b> When you tap Recite, Learn or Daily, the app uses your microphone. The recitation model (Tilawa, tilawa.dev) runs in your browser, on your device. Your voice is not sent anywhere for this, and it is not recorded or saved.</li>
+  <li><b>Tajweed check (Quran Lab), only if you turn it on.</b> It is off unless you switch it on (the Tajweed icon at the top). When it is on, Quran Lab's TajweedFormer model runs in your browser, in a small frame from Quran Lab (web.quranlab.ai) on this page. Your voice is checked on your device. It is not sent to a server to be checked.</li>
+  <li><b>Sharing recordings with Quran Lab is your choice.</b> When the Tajweed check is on, after a few sessions Quran Lab's own sheet may ask whether you would like to share recordings of your recitation with Quran Lab, to help improve its free, open recitation models. Nothing is recorded for sharing and nothing is sent unless you say yes. You can say "Not now". You can turn sharing off, or delete what you shared, at any time in the Tajweed check panel (or, if you lose your device, with your recovery code at <a href="https://sdk.quranlab.ai/delete">sdk.quranlab.ai/delete</a>). This app never sees or receives your recordings. What Quran Lab does with shared recordings is described on <a href="https://sdk.quranlab.ai/privacy">Quran Lab's privacy page</a>.</li>
+</ul>
+
+<h2>Anonymous statistics from Quran Lab's SDK</h2>
+<p>While the Tajweed check is on, Quran Lab's SDK always sends Quran Lab anonymous daily counts and durations (for example how many takes and how many seconds of recitation, how the model ran on the device), and reports of errors it hits. These never include audio, text, names or device identifiers. This app cannot turn them off. Details: <a href="https://sdk.quranlab.ai/privacy">sdk.quranlab.ai/privacy</a>.</p>
+
+<h2>Downloads from other services</h2>
+<ul>
+  <li>Quran text, page layout, translations and word-timed reciter audio come from the Quran.com API; more reciters from everyayah.com; the Quran fonts from Quran Foundation's font service. Your browser fetches these directly, as with any website.</li>
+  <li>The Tilawa model downloads the first time you recite. The Quran Lab model (about 55 MB) downloads the first time you turn on the Tajweed check, from Quran Lab. Both are kept in your browser's storage.</li>
+</ul>
+
+<h2>What stays on your device</h2>
+<p>Your settings, your place, your practice statistics, your Learn progress and your Daily review cards are kept only in your browser's local storage. They are not sent anywhere. Clearing this site's data in your browser removes them.</p>
+
+<h2>Feedback is automatic</h2>
+<p>Word marks and tajweed feedback are automatic and can be wrong. They do not replace a qualified teacher, and nothing in the app is a religious ruling.</p>
+
+<h2>Contact</h2>
+<p>Questions: open an issue at <a href="https://github.com/Anshad2u/quran-prompter/issues">github.com/Anshad2u/quran-prompter</a>.</p>
+
+<p><a href="./">Back to Quran Prompter</a></p>
+</body>
+</html>

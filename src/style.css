@@ -479,3 +479,33 @@ body.active.chrome-hidden .live { display: none; }
 .lr-nudge p { margin: 0 0 8px; font-size: 14px; }
 .lr-nudge-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .lr-nudge-btns .pill { margin: 0; }
+
+/* ---------- Tajweed check (Quran Lab): purple, kept apart from Tilawa's coral word marks and the amber lit word ---------- */
+:root { --tj: #b9a2ff; --tj-soft: #b9a2ff2e; }
+.iconbtn.taj-btn.on { color: var(--tj); }
+.iconbtn.taj-btn.on::after { content: ""; position: absolute; top: 7px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--tj); }
+.iconbtn.taj-btn { position: relative; }
+.frame .w.tj { background: var(--tj-soft); box-shadow: inset 0 2px 0 var(--tj); border-radius: 3px; }
+.frame .w.tj.mk-wrong { box-shadow: inset 0 -3px 0 var(--slip), inset 0 2px 0 var(--tj); }
+.flow .w.tj .ar { background: var(--tj-soft); box-shadow: inset 0 .06em 0 var(--tj); border-radius: .12em; }
+.flow .w.tj.mk-wrong .ar { box-shadow: inset 0 -.09em 0 var(--slip), inset 0 .06em 0 var(--tj); }
+.frame .memo .w.tj:not(.done):not(.now), .frame.memo .w.tj:not(.done):not(.now) { background: var(--tj-soft); }
+.lw.tj { background: var(--tj-soft); box-shadow: inset 0 3px 0 var(--tj); border-radius: 4px; }
+.lr-tj { margin: 6px auto 0; max-width: 640px; padding: 6px 12px; font-size: 13px; line-height: 1.45; color: var(--tj); border: 1px solid #b9a2ff44; border-radius: 10px; background: #15121f; }
+.tj-block { border-top: 1px solid var(--line); padding: 6px 0 4px; }
+.tj-title { margin: 2px 14px 4px; font-size: 13px; font-weight: 650; color: var(--tj); }
+.tj-title small { font-weight: 500; color: var(--muted); margin-left: 6px; }
+.slip-tj .slip-kind { color: var(--tj); border-color: #b9a2ff55; }
+.slip-heard { grid-column: 1 / -1; font-size: 14px; color: var(--muted); text-align: right; }
+.slip-heard:empty { display: none; }
+.tj-summary { margin: 4px 14px 6px; font-size: 12px; color: var(--muted); line-height: 1.4; }
+.taj .taj-state { margin: 2px 0 6px; font-size: 13px; color: var(--muted); }
+.taj .progress.inline { margin: 0 0 8px; }
+.taj .progress.inline > div { background: var(--tj); }
+.taj-key p { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45; margin: 6px 0; }
+.key-swatch { flex: none; width: 14px; height: 14px; margin-top: 3px; border-radius: 4px; }
+.key-swatch.coral { background: var(--slip); }
+.key-swatch.purple { background: var(--tj); }
+.taj-priv { margin: 4px 0 8px; padding-left: 18px; font-size: 14px; line-height: 1.5; }
+.taj-priv li { margin: 4px 0; }
+.taj-sharing { margin: 8px 0; --ql-accent: var(--tj); --ql-accent-fg: #120c22; --ql-bg: var(--panel-2); --ql-fg: var(--text); --ql-muted: var(--muted); --ql-radius: 12px; }

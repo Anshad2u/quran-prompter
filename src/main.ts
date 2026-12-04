@@ -7,6 +7,8 @@ import {
   buildPage, justify, loadPageFont, loadCommonFonts, bismillahFrom, PAGE_W, PAGE_H, type BuiltPage,
 } from './mushaf.ts'
 import type * as engine from './engine.ts'
+import type * as TJ from './tajweed/ql.ts'
+import { OpenMic } from './mic.ts'
 import * as stats from './stats.ts'
 import * as slipStore from './slips.ts'
 import { initLearn } from './learn.ts'
@@ -62,6 +64,7 @@ const ICON = {
   back: ico('<path d="M15 6l-6 6 6 6"/>'),
   left: ico('<path d="M15 5l-7 7 7 7"/>', 22),
   right: ico('<path d="M9 5l7 7-7 7"/>', 22),
+  tajweed: ico('<path d="M3 12h1.5M6.5 8.5v7M10 5v14M13.5 8v8M17 10.5v3"/><path d="M19.5 7.5l1 1 2-2" stroke-width="1.8"/>', 24),
   chart: ico('<path d="M4 20h16"/><rect x="5.5" y="12" width="3" height="6" rx="1"/><rect x="10.5" y="7" width="3" height="11" rx="1"/><rect x="15.5" y="3.5" width="3" height="14.5" rx="1"/>', 24),
   revise: ico('<path d="M3 12s3.5-6.5 9-6.5S21 12 21 12s-3.5 6.5-9 6.5S3 12 3 12z"/><path d="M4 20 20 4"/>'),
   daily: ico('<rect x="3.5" y="4.5" width="17" height="16" rx="2.5"/><path d="M3.5 9.5h17M8 3v3M16 3v3"/><path d="M8.5 14.5l2.2 2.2 4.8-4.8"/>'),
@@ -79,6 +82,7 @@ $('#app').innerHTML = `
       <span id="whereSub" class="where-sub">Quran Prompter</span>
     </button>
     <span id="modeTitle" class="mode-title" aria-hidden="true"></span>
+    <button id="tajBtn" class="iconbtn taj-btn" aria-haspopup="dialog" aria-controls="tajSheet" aria-label="Tajweed check" title="Tajweed check" aria-pressed="false">${ICON.tajweed}</button>
     <button id="statsBtn" class="iconbtn" aria-haspopup="dialog" aria-controls="statsSheet" aria-label="Practice stats" title="Practice stats">${ICON.chart}</button>
     <button id="moreBtn" class="iconbtn" aria-haspopup="dialog" aria-controls="settingsSheet" aria-label="Settings" title="Settings">${ICON.gear.replace('width="26" height="26"', 'width="24" height="24"')}</button>
   </div>
@@ -117,6 +121,11 @@ $('#app').innerHTML = `
     <button id="slipsX" class="iconbtn small" aria-label="Close the list (the marks stay)">✕</button>
   </div>
   <ul id="slipsList" class="slips-list" role="list"></ul>
+  <div id="tjBlock" class="tj-block" hidden>
+    <h3 class="tj-title">Tajweed check <small>Quran Lab, purple</small></h3>
+    <ul id="tjList" class="slips-list" role="list"></ul>
+    <p id="tjSummary" class="tj-summary"></p>
+  </div>
 </section>
 
 <nav id="dock" class="chrome dock" aria-label="Prompter controls">
@@ -214,8 +223,43 @@ $('#app').innerHTML = `
       <p id="installHint">iPhone or iPad: tap Share, then Add to Home Screen. Android: open the browser menu and choose Install app.</p>
       <button id="installBtn" class="pill" hidden>Install app</button>
       <h3>Credits</h3>
-      <p>Text, page layout, translation, word-timed reciters and audio timing from Quran.com. More reciters: per-ayah audio from <a href="https://everyayah.com" target="_blank" rel="noopener">everyayah.com</a> (word timing worked out on this device). Quran fonts provided by <a href="https://quran.foundation/" target="_blank" rel="noopener">Quran Foundation</a> (King Fahd Complex QCF V2). Listening, following and mistake marks: <a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa (tilawa.dev)</a>, on this device; models <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (trained on Tarteel's tlog, CC BY 4.0, and other open data), code MIT. Daily review scheduling: <a href="https://github.com/open-spaced-repetition/ts-fsrs" target="_blank" rel="noopener">ts-fsrs</a> (FSRS, Open Spaced Repetition), MIT.</p>
+      <p>Text, page layout, translation, word-timed reciters and audio timing from Quran.com. More reciters: per-ayah audio from <a href="https://everyayah.com" target="_blank" rel="noopener">everyayah.com</a> (word timing worked out on this device). Quran fonts provided by <a href="https://quran.foundation/" target="_blank" rel="noopener">Quran Foundation</a> (King Fahd Complex QCF V2). Listening, following and mistake marks: <a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa (tilawa.dev)</a>, on this device; models <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (trained on Tarteel's tlog, CC BY 4.0, and other open data), code MIT. Daily review scheduling: <a href="https://github.com/open-spaced-repetition/ts-fsrs" target="_blank" rel="noopener">ts-fsrs</a> (FSRS, Open Spaced Repetition), MIT. Tajweed check (optional): <a href="https://sdk.quranlab.ai" target="_blank" rel="noopener">Quran Lab's TajweedFormer</a>, on this device, NPL-1.3.</p>
+      <p><a href="${import.meta.env.BASE_URL}privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
     </div>
+  </div>
+</section>
+
+<section id="tajSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="tajTitle" hidden>
+  <div class="grab" aria-hidden="true"></div>
+  <div class="sheet-head">
+    <span></span>
+    <h2 id="tajTitle">Tajweed check</h2>
+    <button class="done" data-close>Done</button>
+  </div>
+  <div class="sheet-body settings taj">
+    <div class="toggles">
+      <label class="toggle"><span>Tajweed check<small>Recite and Learn: after each ayah, its letters, vowels and vowel lengths are checked</small></span><input id="tajOn" type="checkbox" role="switch"></label>
+    </div>
+    <p id="tajState" class="taj-state" role="status" aria-live="polite"></p>
+    <div id="tajProgress" class="progress inline" hidden><div></div></div>
+    <div class="taj-key">
+      <p><span class="key-swatch coral"></span><b>Word marks</b> (coral) come from Tilawa: a missed, different, extra or skipped word.</p>
+      <p><span class="key-swatch purple"></span><b>Tajweed feedback</b> (purple) comes from Quran Lab's TajweedFormer: where the model heard a different letter or vowel, a vowel held long or cut short, or a different sound in a word, against what the ayah has.</p>
+      <p>They come from two different models and are shown side by side. They are never added together into one score.</p>
+    </div>
+    <h3>What it checks</h3>
+    <p>Each ayah you recite whole, from its start to its stop, with a short pause at its end. An ayah joined to the next without a pause, recited only in part, or begun with the basmala is not checked. Only the checks Quran Lab has validated are shown, at its strictest setting (fewest false flags), so it will miss many real mistakes. Madd counts, shadda, qalqalah, ghunna and tafkheem are not checked.</p>
+    <p class="warn">Automatic tajweed feedback can be wrong. It does not replace a qualified teacher.</p>
+    <h3>Your privacy</h3>
+    <ul class="taj-priv">
+      <li><b>On your device.</b> Quran Lab's model runs in this browser. Your voice is not sent to a server to be checked.</li>
+      <li><b>One download.</b> The first time you turn it on, the model downloads from Quran Lab: about 55 MB, once (about 68 MB stored in the browser).</li>
+      <li><b>Sharing is your choice.</b> After a few sessions, Quran Lab's own sheet may ask whether you would like to share recordings of your recitation with Quran Lab to help improve its free, open models. Nothing is recorded for sharing unless you say yes. You can say Not now, turn sharing off, or delete what you shared at any time, below.</li>
+      <li><b>Analytics are always on.</b> While the check is on, Quran Lab's SDK sends anonymous daily counts and durations, and reports of errors. Never audio, text, names or device identifiers. This app cannot turn them off.</li>
+    </ul>
+    <p><a href="${import.meta.env.BASE_URL}privacy.html" target="_blank" rel="noopener">Privacy policy</a> · <a href="https://sdk.quranlab.ai/privacy" target="_blank" rel="noopener">Quran Lab's privacy page</a></p>
+    <div id="tajSharing" class="taj-sharing"></div>
+    <p class="hint-note">Quran Lab's TajweedFormer (Quran Lab, a waqf), free, licence NPL-1.3. It hears the recitation and reports what it heard; this app's feedback is built on that with Quran Lab's documented engine.</p>
   </div>
 </section>
 
@@ -398,6 +442,7 @@ document.querySelectorAll<HTMLElement>('.sheet').forEach((sh) => {
 })
 $('#moreBtn').onclick = () => showSheet($('#settingsSheet'))
 $('#statsBtn').onclick = () => { renderStats(); showSheet($('#statsSheet')) }
+$('#tajBtn').onclick = () => { renderTaj(); showSheet($('#tajSheet')) }
 
 // the surah and ayah picker: surahs, then the ayahs of the one tapped
 const surahList = $('#surahList')
@@ -550,6 +595,7 @@ function addToRun(pages: BuiltPage[]) {
     bp.el.remove()
   }
   paintSlips()
+  paintTj()
   void fillFlowTl()
 }
 
@@ -1040,7 +1086,7 @@ async function openTake(prepared: engine.Prepared | null) {
   const m = eng ?? (await engineMod())
   const seq = ++takeSeq
   const tk = new m.Take(t, passage, {
-    place: (w, e) => { if (seq === takeSeq) { noteDrift(w, e); onTakePlace(w) } },
+    place: (w, e) => { tjTap?.place(w, e.timeMs, e.observed[0]?.span?.start ?? null, e.observed[0]?.prefix === 'basmala'); if (seq === takeSeq) { noteDrift(w, e); onTakePlace(w) } },
     state: (s) => { if (seq === takeSeq) onTakeState(s) },
     // the last decisions of a take that is closing still count
     checker: (e) => onChecker(e),
@@ -1049,7 +1095,11 @@ async function openTake(prepared: engine.Prepared | null) {
   take = tk
   takeState = ''
   onTakeState('acquiring')
-  try { await tk.start(prepared) } catch (e) { if (take === tk) take = null; void tk.stop(); throw e }
+  try {
+    // Tajweed check on: the app's one microphone stream feeds Tilawa and Quran Lab's SDK the same samples
+    if (rmic) { prepared?.release(); tjTap?.sessionStarted(); tk.startPushed(rmic, (pcm, rate) => tjTap?.push(pcm, rate)) }
+    else await tk.start(prepared)
+  } catch (e) { if (take === tk) take = null; void tk.stop(); throw e }
   if (take !== tk || modeNow() !== 'recite') { void tk.stop(); return }
   void mainPill.set('turn', undefined, true)
   setStatus(passage
@@ -1077,9 +1127,20 @@ async function startRecite() {
   if (mode === 'play') stopPlay()
   hideFirstNote()
   // the microphone has to be asked inside the tap on iOS
-  const prepared = eng ? eng.prepareMic() : null
+  const withTj = tajOn && tajReady()
+  if (tajOn && !tajReady()) tajStart()
+  let prepared: engine.Prepared | null = null
+  if (withTj) { try { rmic = new OpenMic() } catch { rmic = null } }
+  if (!rmic) prepared = eng ? eng.prepareMic() : null
   setMode('recite')
   clearSlips()
+  clearTj()
+  if (rmic) {
+    const ps = prefs.source === 'pick' ? passageHere() : null
+    const startsAt = ps && place ? { surah: ps.surah, ayah: ps.fromAyah, word: place.w + 1 } : ps ? { surah: ps.surah, ayah: ps.fromAyah, word: 1 } : null
+    tjTap = newTap(startsAt, quranComWords, (c) => { tjChecks.push(c); paintTj() })
+    try { await rmic.start() } catch (e) { rmic.close(); rmic = null; tjTap?.cancel(); tjTap = null; setStatus(friendly(e)); setMode('idle'); return }
+  } else if (tajOn && TJ_KEY) setStatus('The tajweed model is still getting ready; this take is followed without it.')
   heard.clear()
   lastLocked = null
   lockedRun = 0
@@ -1087,6 +1148,7 @@ async function startRecite() {
     await openTake(prepared)
   } catch (e) {
     prepared?.release()
+    rmic?.close(); rmic = null; tjTap?.cancel(); tjTap = null
     take = null
     setStatus(friendly(e))
     if (modeNow() === 'recite') setMode('idle')
@@ -1104,11 +1166,23 @@ async function stopRecite() {
   pending = null
   await restarting
   await t?.stop()
+  const mic = rmic, tap = tjTap
+  rmic = null; tjTap = null
+  mic?.close()
   if (wasOpen) { recordSlips(t); updateBadge(true) }
+  if (tap) {
+    if (wasOpen) setStatus('Stopped. Finishing the tajweed check…')
+    // Quran Lab's check of the last ayah (shown in purple); Tilawa's word marks are already decided
+    const done = await Promise.race([tap.end().then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 12000))])
+    if (!done) tap.cancel()
+    tjUnchecked = tap.unchecked
+    paintTj()
+  }
   if (wasOpen && modeNow() === 'idle') {
     const n = confirmedSlips().length
-    setStatus(n ? 'Stopped. Marks are on the words.' : 'Stopped. No word mistakes were marked this take.')
-    if (n) showSlips()
+    const tm = tjChecks.reduce((k, c) => k + c.marks.length, 0)
+    setStatus(n || tm ? 'Stopped. Marks are on the words.' : tap ? `Stopped. No word mistakes were marked this take. ${tjChecks.length ? 'Tajweed check: nothing to show.' : 'No ayah was tajweed-checked.'}` : 'Stopped. No word mistakes were marked this take.')
+    if (n || tap) showSlips()
   }
 }
 
@@ -1283,7 +1357,7 @@ function renderSlips() {
   const list = $('#slipsList')
   list.innerHTML = ''
   const items = confirmedSlips().sort((x, y) => x.at.surah - y.at.surah || x.at.ayah - y.at.ayah || x.at.word - y.at.word)
-  if (!items.length) { $('#slips').hidden = true; document.body.classList.remove('slips-open'); return }
+  if (!items.length) { if ($('#tjBlock').hidden) { $('#slips').hidden = true; document.body.classList.remove('slips-open') } return }
   for (const s of items) {
     const li = document.createElement('li')
     const b = document.createElement('button')
@@ -1300,23 +1374,163 @@ function renderSlips() {
     list.append(li)
   }
 }
-function showSlips() { renderSlips(); if (confirmedSlips().length) { $('#slips').hidden = false; document.body.classList.add('slips-open') } }
+function showSlips() {
+  renderSlips()
+  const tj = renderTj()
+  const any = confirmedSlips().length > 0
+  $('#slipsTitle').hidden = !any
+  $('#slipsList').hidden = !any
+  if (any || tj) { $('#slips').hidden = false; document.body.classList.add('slips-open') }
+}
 
-async function goToSlip(s: Slip) {
+async function goToSlip(s: Slip, label?: string) {
   if (mode !== 'idle') return
   if (!(await openAt(s.at.surah, s.at.ayah, s.at.word - 1))) return
   const f = flatOf(s.at)
   const el = prefs.view === 'flow' ? fflat[f] : flat[f]
   if (prefs.view === 'flow') centerOn(el, true)
   el?.classList.remove('mk-flash'); void el?.offsetWidth; el?.classList.add('mk-flash')
-  setStatus(`${s.at.surah}:${s.at.ayah}${s.kind === 'skip' ? '' : `, word ${s.at.word}`} · ${KIND_LABEL[s.kind]}`)
+  setStatus(`${s.at.surah}:${s.at.ayah}${s.kind === 'skip' ? '' : `, word ${s.at.word}`} · ${label ?? KIND_LABEL[s.kind]}`)
 }
 $('#slipsX').onclick = () => { $('#slips').hidden = true; document.body.classList.remove('slips-open') }
-$('#slipsClear').onclick = () => { clearSlips(); setStatus('Marks cleared.') }
+$('#slipsClear').onclick = () => { clearSlips(); clearTj(); setStatus('Marks cleared.') }
 
 function hideFirstNote() {
   if (!firstNote.hidden) { firstNote.hidden = true; store.set('qp.noteSeen', true) }
 }
+
+// ---------- Tajweed check (Quran Lab, src/tajweed/ql.ts): purple feedback beside Tilawa's coral word marks ----------
+// Off by default (`qp.tajweed`). When on, Recite and Learn feed one microphone stream to both engines: Tilawa follows
+// the place and gives the word marks; Quran Lab's SDK hears the same audio and the documented engine checks each whole
+// ayah after it ends. The two are never merged into one result.
+const TJ_KEY = !!import.meta.env.VITE_QURANLAB_KEY
+let tjm: typeof TJ | null = null
+let tajOn = TJ_KEY && store.bool('qp.tajweed', false)
+let tjLoading: Promise<unknown> | null = null
+let tjErr = ''
+let tjProg = -1
+let tjTap: TJ.TajweedTap | null = null
+let rmic: OpenMic | null = null
+let tjChecks: TJ.AyahCheck[] = []
+let tjUnchecked = 0
+let tjPainted: HTMLElement[] = []
+const tjMod = () => import('./tajweed/ql.ts').then((m) => (tjm = m))
+const tajReady = () => !!tjm?.isReady()
+function tajStart() {
+  if (tjLoading || tajReady() || !TJ_KEY) return
+  tjErr = ''
+  tjProg = -1
+  tjLoading = tjMod()
+    .then((m) => m.loadModel((p) => { tjProg = p.stage === 'download' && p.total ? p.done / p.total : 1; renderTajState() }))
+    .then(() => { store.set('qp.tajModel', true); mountSharing() })
+    .catch((e) => { tjErr = tjm ? tjm.friendlyError(e) : 'Tajweed check could not start. Try again later.' })
+    .finally(() => { tjLoading = null; renderTajState() })
+  renderTajState()
+}
+function renderTajState() {
+  const b = $('#tajBtn')
+  b.classList.toggle('on', tajOn)
+  b.setAttribute('aria-pressed', String(tajOn))
+  const st = $('#tajState'), pr = $('#tajProgress')
+  pr.hidden = true
+  if (!TJ_KEY) st.textContent = 'Tajweed check is not available in this build.'
+  else if (!tajOn) st.textContent = 'Off. Turn it on to have each ayah checked after you recite it.'
+  else if (tjErr) st.textContent = tjErr
+  else if (tjLoading) {
+    const pct = Math.round(Math.max(0, tjProg) * 100)
+    st.textContent = tjProg >= 0 && tjProg < 1 ? `Downloading the tajweed model (only this once): ${pct}%` : store.bool('qp.tajModel', false) ? 'Opening the tajweed model…' : 'Getting the tajweed model ready (the first time it downloads about 55 MB)…'
+    if (tjProg >= 0 && tjProg < 1) { pr.hidden = false; (pr.firstElementChild as HTMLElement).style.width = `${pct}%` }
+  } else if (tajReady()) st.textContent = `On, for Recite and Learn. The model is ready on this device (TajweedFormer ${tjm!.currentModel()!.version}).`
+  else st.textContent = 'On. The model opens the next time you recite.'
+}
+function mountSharing() {
+  const c = tjm?.currentClient()
+  const box = $('#tajSharing')
+  if (!c || box.firstElementChild) return
+  // the SDK's own sharing settings: the learner's switch, "What is shared" and "Delete what I shared"
+  const el = document.createElement('quranlab-sharing-settings') as HTMLElement & { client?: unknown }
+  el.client = c
+  box.append(el)
+}
+function renderTaj() { ($('#tajOn') as HTMLInputElement).checked = tajOn; renderTajState(); mountSharing() }
+$('#tajOn').onchange = () => {
+  tajOn = TJ_KEY && ($('#tajOn') as HTMLInputElement).checked
+  store.set('qp.tajweed', tajOn)
+  if (tajOn) tajStart()
+  renderTajState()
+}
+if (tajOn) setTimeout(tajStart, 1200) // the model is fetched at launch, not at the first recitation
+if (import.meta.env.DEV) {
+  // development only: a clean recording through the SDK and the engine, for counting false tajweed marks
+  ;(window as any).__tjEval = async (url: string, surah: number, ayah: number, words: number) => {
+    const m = await tjMod()
+    const buf = await (await fetch(url)).arrayBuffer()
+    const ac = new OfflineAudioContext(1, 16000, 16000)
+    const dec = await ac.decodeAudioData(buf)
+    const off = new OfflineAudioContext(1, Math.ceil(dec.duration * 16000), 16000)
+    const src = off.createBufferSource(); src.buffer = dec; src.connect(off.destination); src.start()
+    const pcm = (await off.startRendering()).getChannelData(0)
+    const c = await m.checkSamples(pcm, surah, ayah, words)
+    return c ? { marks: c.marks, engineMs: c.ms, sdkMs: (c as any).sdkMs, sec: dec.duration, hidden: m.stoppedHidden.slice() } : { unchecked: true, mismatches: m.mismatches }
+  }
+}
+// development only: ?quranlab-sample runs the model's first sample clip and the engine's live check (tests/fixtures)
+if (import.meta.env.DEV && new URLSearchParams(location.search).has('quranlab-sample')) {
+  void tjMod().then(async (m) => {
+    const out = document.createElement('pre'); out.id = 'qlSample'; out.style.cssText = 'position:fixed;inset:auto 0 0 0;z-index:99;max-height:50vh;overflow:auto;background:#111;color:#ddd;font-size:11px;margin:0;padding:8px'
+    document.body.append(out)
+    try {
+      out.textContent = await m.liveCheck()
+      const v = await m.liveVectors(import.meta.env.BASE_URL)
+      out.textContent += '\n' + v.lines.join('\n') + '\n' + JSON.stringify(m.stats)
+      out.dataset.done = v.failures ? 'fail' : 'ok'
+    } catch (e: any) { out.textContent += `\nfailed: ${e?.code ?? ''} ${e?.message ?? e}`; out.dataset.done = 'error' }
+  })
+}
+renderTajState()
+// read-only numbers for tests and support: timings of the tajweed check on this device (no audio, no text)
+;(window as any).__qpTajweed = () => ({ on: tajOn, ready: tajReady(), stats: tjm?.stats ?? null, mismatches: tjm?.mismatches ?? [], checks: tjChecks.map((c) => ({ a: `${c.surah}:${c.ayah}`, marks: c.marks.map((m) => `${m.cls}@${m.word}:${m.heard}/${m.expected}`), ms: Math.round(c.ms) })), unchecked: tjUnchecked, log: tjm?.tapLog() ?? [], stoppedHidden: tjm?.stoppedHidden ?? [] })
+
+const quranComWords = (surah: number, ayah: number) => ayahs.find((a) => a.surah === surah && a.number === ayah)?.words.length
+function newTap(startsAt: { surah: number; ayah: number; word: number } | null, wordCount: (s: number, a: number) => number | undefined, onAyah?: (c: TJ.AyahCheck) => void) {
+  if (!tajOn || !tajReady() || !tjm) return null
+  return new tjm.TajweedTap({ wordCount, startsAt, onAyah })
+}
+function paintTj() {
+  for (const el of tjPainted) { el.classList.remove('tj'); el.removeAttribute('data-tj') }
+  tjPainted = []
+  for (const c of tjChecks) for (const m of c.marks) {
+    const f = flatOf(m)
+    if (f < 0) continue
+    for (const el of [flat[f], fflat[f]]) if (el) { el.classList.add('tj'); el.dataset.tj = tjm?.CLASS_TEXT[m.cls] ?? m.cls; tjPainted.push(el) }
+  }
+}
+function renderTj() {
+  const block = $('#tjBlock'), list = $('#tjList')
+  list.innerHTML = ''
+  const marks = tjChecks.flatMap((c) => c.marks).sort((x, y) => x.surah - y.surah || x.ayah - y.ayah || x.word - y.word)
+  if (!tjChecks.length && !tjUnchecked) { block.hidden = true; return false }
+  block.hidden = false
+  for (const m of marks) {
+    const li = document.createElement('li')
+    const b = document.createElement('button')
+    b.className = 'slip slip-tj'
+    const f = flatOf(m)
+    const word = f >= 0 ? (fflat[f]?.querySelector('.ar')?.textContent ?? '') : ''
+    b.innerHTML = `<span class="slip-ar" lang="ar" dir="rtl"></span><span class="slip-where"></span><span class="slip-kind"></span><span class="slip-heard" dir="rtl" lang="ar"></span>`
+    b.querySelector('.slip-ar')!.textContent = word
+    b.querySelector('.slip-where')!.textContent = `${m.surah}:${m.ayah} · word ${m.word}`
+    b.querySelector('.slip-kind')!.textContent = tjm?.CLASS_TEXT[m.cls] ?? m.cls
+    b.querySelector('.slip-heard')!.textContent = m.heard ? `heard ${m.heard} · the ayah has ${m.expected}` : ''
+    b.onclick = () => void goToSlip({ id: '', kind: 'wrong', at: { surah: m.surah, ayah: m.ayah, word: m.word }, due: false }, tjm?.CLASS_TEXT[m.cls] ?? m.cls)
+    li.append(b)
+    list.append(li)
+  }
+  const n = tjChecks.length
+  $('#tjSummary').textContent = `${n ? `${n} ${n === 1 ? 'ayah' : 'ayahs'} checked${marks.length ? '' : ', nothing to show'}.` : 'No ayah was checked.'}${tjUnchecked ? ` ${tjUnchecked} not checked (joined to the next without a pause, recited in part, or begun with the basmala).` : ''} Automatic tajweed feedback can be wrong. It does not replace a qualified teacher.`
+  return true
+}
+function clearTj() { tjChecks = []; tjUnchecked = 0; paintTj(); $('#tjBlock').hidden = true }
 
 // ---------- Listen: a reciter plays the ayahs, the words light up with the audio ----------
 // Reciters without word timings (everyayah.com): the ayah's timings are aligned with Tilawa when the model is already
@@ -1447,6 +1661,10 @@ const learn = initLearn($('#app'), {
     return t
   },
   status: setStatus,
+  tajweedTap: (startsAt, wordCount) => {
+    if (tajOn && !tajReady()) tajStart()
+    return newTap(startsAt, wordCount)
+  },
   beforeOpen: async () => { if (mode === 'play') stopPlay(); else if (mode === 'recite') await stopRecite() },
   shown: (on) => {
     document.body.classList.toggle('learn-open', on)

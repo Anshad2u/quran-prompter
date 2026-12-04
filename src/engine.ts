@@ -11,6 +11,7 @@
 // owed), which it takes down again when the same id ends `resolved` or `uncertain`.
 import { createTilawa, prepareMicrophone } from '@tilawa/core/web'
 import type { CheckerEvent, MemorizationPassage, PositionEvent, WordRef } from '@tilawa/core'
+import type { OpenMic } from './mic.ts'
 
 export type Tilawa = Awaited<ReturnType<typeof createTilawa>>
 type TSession = ReturnType<Tilawa['startFreeRecitation']>
@@ -71,11 +72,19 @@ export class Take {
   async start(prepared: Prepared | null) {
     this.mic = await this.t.listen(this.session, prepared ? { prepared } : undefined)
   }
+  private pushed: OpenMic | null = null
+  /** The app's own open microphone (src/mic.ts) feeds this session (used while the Tajweed check is on, so the same
+   * samples also reach Quran Lab's SDK through `tee`). The microphone is the caller's: stop() only detaches it. */
+  startPushed(mic: OpenMic, tee?: (pcm: Float32Array, rate: number) => void) {
+    this.pushed = mic
+    mic.target = (pcm, rate) => { void this.session.pushAudio(pcm, rate).catch(() => {}); tee?.(pcm, rate) }
+  }
   /** Stops the microphone and ends the session; the last open mistakes are decided (and delivered) before it resolves. */
   stop(): Promise<void> {
     this.stopped ??= (async () => {
       try {
-        if (this.mic) await this.mic.stop()
+        if (this.pushed) { this.pushed.target = null; await this.session.end() }
+        else if (this.mic) await this.mic.stop()
         else await this.session.end()
       } catch { /* already ended */ }
       this.off()

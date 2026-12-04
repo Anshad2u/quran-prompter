@@ -50,13 +50,26 @@ While you recite, Tilawa checks the words (not tajweed). Only mistakes it has co
 
 Mistake marks are automatic and can be wrong. They check words, not tajweed, and don't replace a qualified teacher.
 
+## Tajweed check (optional, off by default)
+
+The **Tajweed** icon at the top (next to Stats) opens the **Tajweed check** switch. When it is on, Recite and Learn also check tajweed with Quran Lab's TajweedFormer, on the same recitation: after you finish an ayah (recited whole, from its start, with a short pause at its end), the app checks its letters, vowels and vowel lengths and marks what the model heard differently in **purple**, beside Tilawa's **coral** word marks. The two come from different models and are never added into one score. After Stop the list shows each purple mark as what was heard against what the ayah has (tap to go to the word). Only Quran Lab's validated checks at its strictest setting are shown, so it misses many real mistakes; madd counts, shadda, qalqalah, ghunna and tafkheem are not checked. An ayah joined to the next without a pause, recited in part, or begun with the basmala is not checked.
+
+Automatic tajweed feedback can be wrong. It does not replace a qualified teacher.
+
+- **On your device.** Quran Lab's model runs in your browser. Your voice is not sent to a server to be checked.
+- **One download.** About 55 MB the first time you turn it on (about 68 MB stored).
+- **Sharing is your choice.** After a few sessions Quran Lab's own sheet may ask whether to share recordings of your recitation with Quran Lab to improve its open models. Nothing is recorded for sharing unless you say yes; you can turn it off or delete what you shared in the Tajweed panel at any time.
+- **Analytics are always on** while the check is on: Quran Lab's SDK sends anonymous daily counts, durations and error reports, never audio, text, names or device identifiers.
+
+See the [privacy policy](https://anshad2u.github.io/quran-prompter/privacy.html).
+
 ## Stats and settings
 
 **Stats** (chart button): portions and ayahs learned, Daily cards (due today and tomorrow, reviews in the last 7 days, cards set aside to relearn) as a learning aid, practice time today and over the last 7 days with a 7-day bar chart, the day streak (a day counts after a minute of Recite or Listen), ayahs and pages your place reached while reciting, surahs practised with the last date, total Listen time and Revise sessions. Kept only in this browser, with a Reset button. It never counts how well you recited.
 
 Settings: the view, the Recite mode, **English translation** and **transliteration** (page view: the current ayah in a small panel under the page; flowing view: inline) (Saheeh International or Abdel Haleem), an optional **Full screen** switch (never turned on by itself), the reciter (also used for Learn and the Daily cues) and the Daily limits. Your last page, surah and ayah and your settings are kept in this browser, and the app opens where you stopped.
 
-- Runs in the browser, with no account and no keys. Listening runs on your device; this app sends no audio to a server.
+- Runs in the browser, with no account. Listening runs on your device; this app sends no audio to a server. With the Tajweed check on, Quran Lab's SDK may upload recordings only after you say yes on its sharing sheet.
 - Quran text, page layout, translations, transliteration, reciters and audio timings come from the public [Quran.com API](https://api-docs.quran.com/); the mushaf fonts from Quran Foundation's font CDN.
 
 ## Pages
@@ -68,10 +81,14 @@ Each page is built from the words' own page and line numbers (Quran.com's by_pag
 ```sh
 npm install
 npm run dev
+node tests/engine.test.ts   # the tajweed engine against Quran Lab's engine vectors
 ```
+
+The Tajweed check needs Quran Lab's public web key as `VITE_QURANLAB_KEY` in `.env.development.local` (localhost key) and `.env.production.local` / the Actions secret (production key). Both files are git-ignored.
 
 ## Credits
 
+- [Quran Lab's TajweedFormer](https://sdk.quranlab.ai) (`@quran-lab/tajweedformer`, NPL-1.3, Quran Lab is a waqf): the optional Tajweed check, on the device; the feedback is Quran Lab's documented engine, tested with its engine vectors (`node tests/engine.test.ts`).
 - [Tilawa (tilawa.dev)](https://tilawa.dev) (`@tilawa/core`, code MIT; models CC BY 4.0, trained on Tarteel's tlog, CC BY 4.0, and other open data listed in its NOTICE): listening, following and mistake marks.
 - [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs) (MIT, Open Spaced Repetition): Daily's review scheduling (FSRS).
 - [Quran.com API](https://api-docs.quran.com/) for text, page and line layout, translations and recitations.
