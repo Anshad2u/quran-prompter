@@ -321,6 +321,9 @@ body.view-flow .first-note { margin-top: 0; }
 .frame .memo .w.mk:not(.done):not(.now):not(.hl), .frame.memo .w.mk:not(.done):not(.now):not(.hl) { color: var(--text); }
 .flow.memo .w.mk:not(.done):not(.now):not(.hl) .ar { color: var(--text); }
 .flow.memo .w.mk:not(.done):not(.now):not(.hl) .tr { visibility: visible; }
+.frame .memo .w.mk:not(.done):not(.now):not(.hl), .frame.memo .w.mk:not(.done):not(.now):not(.hl), .flow.memo .w.mk:not(.done):not(.now):not(.hl) .ar { background: none; }
+.frame .memo .w.mk-skip:not(.done):not(.now):not(.hl), .frame.memo .w.mk-skip:not(.done):not(.now):not(.hl) { background: linear-gradient(transparent 80%, var(--slip-soft) 80%, var(--slip-soft) 94%, transparent 94%); }
+.flow.memo .w.mk-skip:not(.done):not(.now):not(.hl) .ar { background: var(--slip-soft); }
 .w.mk-flash { animation: mkFlash 1.4s ease-out 1; }
 @keyframes mkFlash { 0%, 40% { text-shadow: 0 0 .6em var(--slip); color: var(--slip); } }
 @media (prefers-reduced-motion: reduce) { .w.mk-flash { animation: none; } }
