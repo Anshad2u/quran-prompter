@@ -1,0 +1,67 @@
+[hidden] { display: none !important; }
+:root {
+  --bg: #000;
+  --panel: #0d1114;
+  --line: #1c2329;
+  --text: #e9e4d8;
+  --muted: #7d8a94;
+  --dim: #56616a;
+  --accent: #e2be70;
+  --accent-ink: #1a1408;
+  --quran-size: 44px;
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); }
+body { min-height: 100dvh; }
+#app { max-width: 980px; margin: 0 auto; padding: 0 16px calc(140px + env(safe-area-inset-bottom)); }
+
+.bar { display: flex; align-items: center; justify-content: space-between; padding: 14px 0 10px; position: sticky; top: 0; background: linear-gradient(#000 75%, #0000); z-index: 5; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: .2px; }
+.brand img { border-radius: 7px; }
+
+button { font: inherit; cursor: pointer; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 10px 18px; }
+button.ghost { background: transparent; color: var(--muted); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: .5; cursor: default; }
+
+.setup, .settings { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; padding: 6px 0 12px; }
+.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); flex: 1 1 240px; }
+.field.small { flex: 0 0 110px; }
+.field.grow { flex: 1 1 260px; }
+select, input[type=number] { font: inherit; font-size: 16px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; width: 100%; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.toggle { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; padding-bottom: 8px; }
+.toggle input { width: 20px; height: 20px; accent-color: var(--accent); }
+
+.status { min-height: 1.4em; color: var(--muted); font-size: 14px; padding: 2px 0 8px; }
+.progress { height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; margin-bottom: 10px; }
+.progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+
+.page { font-family: "Amiri Quran", "KFGQPC Uthmanic Script HAFS", "Scheherazade New", "Noto Naskh Arabic", "Amiri", serif; font-size: var(--quran-size); line-height: 1.5; padding: 8px 0 30vh; }
+.loading { font-family: system-ui, sans-serif; font-size: 16px; color: var(--muted); text-align: center; }
+.ayah { margin: 0 0 .6em; padding: .15em .3em; border-radius: 14px; transition: opacity .4s, background .4s; }
+.ayah.past { opacity: .45; }
+.ayah.current { background: #0b0f12; }
+.w { display: inline-flex; flex-direction: column; align-items: center; padding: 0 .12em; border-radius: .25em; transition: color .15s, background .15s; vertical-align: top; }
+.w .ar { line-height: 2.05; }
+.w .tr { font-family: system-ui, sans-serif; font-size: max(12px, calc(var(--quran-size) * .3)); line-height: 1.2; color: var(--dim); padding: .15em 0 .5em; direction: ltr; }
+.no-translit .w .tr { display: none; }
+.w.done { color: #b9b3a6; }
+.w.now { background: var(--accent); color: var(--accent-ink); }
+.w.now .tr { color: var(--accent-ink); }
+.num { display: inline-flex; align-items: center; justify-content: center; font-family: system-ui, sans-serif; font-size: max(12px, calc(var(--quran-size) * .32)); min-width: 2.2em; height: 2.2em; margin: 0 .3em; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); vertical-align: middle; }
+
+.dock { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: linear-gradient(#0000, #000 30%); display: flex; flex-direction: column; align-items: center; gap: 8px; z-index: 5; }
+.primary { background: var(--accent); color: var(--accent-ink); border: none; font-weight: 600; font-size: 18px; padding: 14px 48px; min-width: 180px; }
+.primary.on { background: #2a3238; color: var(--text); }
+.note { margin: 0; font-size: 12px; color: var(--dim); text-align: center; }
+.sample { white-space: pre-wrap; font-size: 12px; color: var(--muted); background: var(--panel); padding: 12px; border-radius: 12px; }
+
+@media (max-width: 560px) {
+  .field.small { flex: 1 1 100px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
