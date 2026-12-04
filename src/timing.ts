@@ -87,7 +87,12 @@ async function align(tw: Tilawa, info: AyahAudio, x: Float32Array, n: number, on
     if (e.state === 'locked' && locked[w.word] === undefined) locked[w.word] = e.timeMs
   })
   try {
-    for (let i = 0; i < x.length; i += 1600) void s.pushAudio(x.subarray(i, i + 1600), RATE).catch(() => {})
+    // chunk by chunk, yielding between them: the model runs on the page's thread, and pushing a whole ayah at once
+    // froze the page (the lit word, the turn pill) for seconds
+    for (let i = 0; i < x.length; i += 1600) {
+      await s.pushAudio(x.subarray(i, i + 1600), RATE)
+      await new Promise((r) => setTimeout(r, 4))
+    }
     await s.end()
   } finally { off(); s.dispose() }
   const t: (number | undefined)[] = []

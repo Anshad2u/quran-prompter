@@ -90,7 +90,7 @@ FSRS recall cards answered by voice. Scheduling: ts-fsrs (npm `ts-fsrs` 6.x, MIT
 
 ### Grading from voice (src/daily.ts `grade`) — do not add other judgments
 - Latency is on Tilawa's session clock (0 = end of the cue = take open): the onset of the stretch of speech (input above -45 dBFS, gaps < 250 ms) in which the first answer word was tracked (first `locked` position whose `observed[0].word` is in the answer). The tracked event's own `timeMs` is also recorded (`trackMs`); it lags speech by the tracker's evidence window, so it is not used for the thresholds.
-- Again: a Tilawa-`confirmed` mark on an answer word; or nothing heard by 5 s; or no answer word tracked by 5 s (speech that began < 2.5 s earlier gets until 8 s); or the place did not reach the answer's last word.
+- Again: a Tilawa-`confirmed` mark on an answer word; or nothing heard by 5 s; or no answer word tracked by 5 s (speech that began < 4 s earlier gets until 9 s; v1.8, was 2.5 s / 8 s, which cut off a correct gap answer begun at 3.6 s); or the place did not reach the answer's last word.
 - Hard: right, but latency > 2.5 s, or the hint was shown. Good: right otherwise. Easy: right, latency < 1 s and fluent (no gap over 3 s between tracked advances).
 - Hint: after 3 s of quiet (from the cue's end or the last speech) the next unrecited answer word shows its first letter.
 - After grading the answer is shown with Again/Hard/Good/Easy (the voice grade preselected; Next after 6 s keeps it; a tap overrides). Both the voice grade and the kept grade are logged.

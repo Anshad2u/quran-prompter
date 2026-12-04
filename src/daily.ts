@@ -39,7 +39,8 @@ const NOTE = "Mistake marks are automatic and can be wrong. They check words, no
 const KIDS = "Not yet tested with children's voices."
 export const HINT_AFTER = 3000 // ms of quiet before the first letter of the next word shows
 export const AGAIN_AFTER = 5000 // ms with no speech / no tracked answer word: Again
-const TRACK_GRACE = 2500 // speech that began this recently may still be locking on (the tracker needs a word or so)
+const TRACK_GRACE = 4000 // speech that began this recently may still be locking on (the tracker needs a word or so;
+// a mid-ayah gap answer begun at 3.6 s was first tracked 2.4 s later, so 2.5 s cut correct answers off: v1.8 uses 4 s)
 export const HARD_OVER = 2500 // latency above this: Hard
 export const EASY_UNDER = 1000 // latency below this (and fluent): Easy
 const STALL_MAX = 3000 // a gap between tracked words above this is not fluent
@@ -422,7 +423,7 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
         if (reachedEnd(now, reachedAt, lastSpeech)) { ended = 'reached'; break }
         if (trackMs === null && now - t0 >= AGAIN_AFTER) {
           if (!heard) { ended = 'silence'; break }
-          if (now - firstSpeech >= TRACK_GRACE || now - t0 >= AGAIN_AFTER + 3000) { ended = 'notrack'; break }
+          if (now - firstSpeech >= TRACK_GRACE || now - t0 >= AGAIN_AFTER + 4000) { ended = 'notrack'; break }
         }
         if (heard && now - lastSpeech >= SILENCE_END && !(trackMs === null && now - t0 < AGAIN_AFTER)) { ended = 'silence'; break }
         if (now - t0 >= maxMs) { ended = 'timeout'; break }
