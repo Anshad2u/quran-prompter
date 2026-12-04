@@ -11,7 +11,8 @@
   --done: #4fa79a;      /* words already recited */
   --accent: #ffcf5a;
   --accent-ink: #1a1408;
-  --col: 820px;          /* reading column on wide screens */
+  --col: 820px;
+  --quran-size: 52px;   /* flowing view text size */          /* reading column on wide screens */
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
   --sal: env(safe-area-inset-left, 0px);
@@ -103,8 +104,8 @@ body:not(.active) .w { cursor: pointer; }
 .frame, .measure { -webkit-text-size-adjust: none; text-size-adjust: none; }
 .measure { position: absolute; left: -9999px; top: 0; width: var(--page-w); height: var(--page-h); visibility: hidden; pointer-events: none; }
 
-/* memorization: words not reached yet are placeholders; they appear as the place reaches them */
-.memo .w:not(.done):not(.now):not(.hl) { color: transparent; text-shadow: none; background: linear-gradient(transparent 62%, #20272c 62%, #20272c 76%, transparent 76%); }
+/* memorization (Revise): words not reached yet are placeholders; they appear as the place reaches them */
+.frame .memo .w:not(.done):not(.now):not(.hl), .frame.memo .w:not(.done):not(.now):not(.hl) { color: transparent; text-shadow: none; background: linear-gradient(transparent 62%, #20272c 62%, #20272c 76%, transparent 76%); }
 
 /* page-turn arrows beside the page, for a mouse; touch screens swipe */
 .edge { flex: none; align-self: center; width: 44px; height: 88px; border-radius: 14px; border: 1px solid var(--line); background: #0b0e10; color: var(--muted); display: none; place-items: center; padding: 0; }
@@ -218,3 +219,78 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 28px; }
   .ctl.main { width: 60px; height: 60px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- header buttons: stats and settings, top right ---------- */
+.top .iconbtn { color: var(--muted); }
+.top .iconbtn:hover { color: var(--text); }
+
+/* ---------- the flowing view: ayah by ayah, large text, the current line kept centred ---------- */
+.flow-wrap { max-width: var(--col); margin: 0 auto; padding: 8px 4px 0; }
+.flow-prev { display: block; margin: 6px auto 10px; font-size: 13px; color: var(--muted); }
+.flow { font-family: "Amiri Quran", "UthmanicHafs", "Scheherazade New", "Noto Naskh Arabic", serif; font-size: var(--quran-size); line-height: 1.6; text-align: center; padding: 4px 0 12px; }
+.flow .surah-title { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: .5em 0 .3em; padding: .2em 0 .35em; border-top: 1px solid #3a3220; border-bottom: 1px solid #3a3220; }
+.flow .surah-title .ar-name { font-size: .8em; color: #ecd9a4; }
+.flow .surah-title .en-name { font-family: system-ui, sans-serif; font-size: 14px; color: var(--dim); letter-spacing: .3px; line-height: 1.4; }
+.flow .fbism { margin: 0 0 .3em; font-size: .78em; color: var(--muted); }
+.flow .fpage { font-family: system-ui, sans-serif; font-size: 12px; color: var(--dim); margin: .3em auto .6em; display: flex; align-items: center; gap: 10px; max-width: 360px; line-height: 1; }
+.flow .fpage::before, .flow .fpage::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.flow .ayah { margin: 0 0 .5em; }
+.flow .line { margin: 0; }
+.flow .w { display: inline-flex; flex-direction: column; align-items: center; padding: 0 .08em; vertical-align: top; transition: color .18s ease, text-shadow .18s ease, opacity .3s; }
+.flow .w .ar { line-height: 1.9; border-radius: .2em; }
+.flow .w .tr { font-family: system-ui, sans-serif; font-size: max(13px, calc(var(--quran-size) * .26)); line-height: 1.2; color: var(--dim); padding: .1em 0 .45em; direction: ltr; }
+.flow.no-translit .w .tr { display: none; }
+.flow .w.done { opacity: .78; }
+.flow .w.now .tr, .flow .w.hl .tr { color: var(--now); }
+.flow .num { display: inline-flex; align-items: center; justify-content: center; font-family: system-ui, sans-serif; font-size: max(13px, calc(var(--quran-size) * .3)); min-width: 2.1em; height: 2.1em; margin: 0 .3em; border: 1px solid var(--line); border-radius: 999px; color: var(--dim); vertical-align: middle; }
+.flow .tl { display: none; font-family: Georgia, "Iowan Old Style", "Times New Roman", serif; font-size: max(16px, calc(var(--quran-size) * .36)); line-height: 1.45; color: #b6b0a4; margin: .5em auto 1em; max-width: 36em; text-align: center; }
+.flow.with-tl .tl:not(:empty) { display: block; }
+.flow .ayah.past .tl { color: var(--dim); }
+.flow.memo .w:not(.done):not(.now):not(.hl) .ar { color: transparent; text-shadow: none; background: linear-gradient(transparent 60%, #1b2126 60%, #1b2126 74%, transparent 74%); }
+.flow.memo .w:not(.done):not(.now):not(.hl) .tr { visibility: hidden; }
+.flow.memo .ayah:not(.past) .tl { visibility: hidden; }
+.flow-end { height: 1px; }
+body.view-flow .page-foot { height: calc(var(--dock-h, 90px) + 40vh); }
+body.view-flow .first-note { margin-top: 0; }
+
+/* ---------- Settings: the view switch ---------- */
+.seg-group h3 { margin: 0 0 6px 2px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.segs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.segopt { position: relative; cursor: pointer; }
+.segopt input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.segopt span { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 9px 6px; border-radius: 10px; font-size: 15px; font-weight: 600; color: var(--muted); text-align: center; }
+.segopt small { font-size: 11.5px; font-weight: 400; color: var(--dim); }
+.segopt input:checked + span { background: #2a3238; color: var(--text); box-shadow: inset 0 0 0 1px #3a444b; }
+.segopt input:checked + span small { color: var(--muted); }
+.segopt input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---------- Revise in the bar: a clear on state ---------- */
+#revise.on { background: #17140c; box-shadow: inset 0 0 0 1px #5a4b25; }
+#revise.on svg { color: var(--now); }
+
+/* ---------- Stats ---------- */
+.stats { display: flex; flex-direction: column; gap: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 8px; display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; }
+.tile b { font-size: 19px; font-weight: 650; color: var(--text); white-space: nowrap; }
+.tile span { font-size: 12px; color: var(--muted); }
+.chart { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; height: 140px; padding: 10px 8px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.chart .col { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
+.chart .col i { display: block; width: 70%; max-width: 26px; min-height: 0; border-radius: 6px 6px 2px 2px; background: var(--done); }
+.chart .col.today i { background: var(--now); }
+.chart .col small { font-size: 11px; color: var(--muted); min-height: 13px; }
+.chart .col span { font-size: 11px; color: var(--dim); white-space: nowrap; }
+.chart .col.today span { color: var(--text); }
+.stats-note { margin: -4px 2px 0; font-size: 12px; color: var(--dim); line-height: 1.4; }
+.facts { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.facts div { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 11px 14px; font-size: 14.5px; }
+.facts div + div { border-top: 1px solid var(--line); }
+.facts span { color: var(--muted); }
+.stats h3 { margin: 4px 2px -4px; font-size: 13px; color: var(--text); font-weight: 650; }
+.slist { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.slist li { display: flex; justify-content: space-between; gap: 10px; padding: 10px 14px; font-size: 14.5px; }
+.slist li + li { border-top: 1px solid var(--line); }
+.slist small { color: var(--muted); font-size: 12.5px; }
+.reset { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13.5px; color: var(--muted); }
+.reset span { flex: 1 1 100%; }
+.pill.danger { border-color: #5a2a25; color: #f0a59a; }

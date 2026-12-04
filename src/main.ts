@@ -8,6 +8,7 @@ import {
   buildPage, justify, loadPageFont, loadCommonFonts, bismillahFrom, PAGE_W, PAGE_H, type BuiltPage,
 } from './mushaf.ts'
 import { Follower, type Unit } from './follow.ts'
+import * as stats from './stats.ts'
 
 // The SDK hears the recitation and reports what it heard. Quran Prompter only uses that to follow
 // the reader's place on the mushaf page: it shows no mistakes, scores or verdicts. Memorization mode reveals
@@ -18,7 +19,7 @@ type Client = Awaited<ReturnType<typeof TajweedClient.create>>
 type Model = Awaited<ReturnType<Client['model']>>
 type Session = Awaited<ReturnType<Model['listen']>>
 
-const APP_VERSION = '1.3.0'
+const APP_VERSION = '1.4.0'
 const KEY = import.meta.env.VITE_QURANLAB_KEY as string | undefined
 const params = new URLSearchParams(location.search)
 const SAMPLE_MODE = import.meta.env.DEV && params.has('quranlab-sample')
@@ -42,6 +43,9 @@ const prefs = {
   translationId: store.num('qp.tlId', 20),
   memorize: store.bool('qp.memo', false),
   reciter: store.num('qp.reciter', 7),
+  // 'page': the 15-line mushaf page; 'flow': ayah by ayah in large text with inline translation
+  view: (localStorage.getItem('qp.view') === 'flow' ? 'flow' : 'page') as 'page' | 'flow',
+  size: store.num('qp.size', innerWidth < 520 ? 40 : 52), // flowing view text size, px
   // 'pick': the reader picks a passage and Quran Lab follows it; 'find': Tilawa finds the place from anywhere
   source: (localStorage.getItem('qp.src') === 'find' ? 'find' : 'pick') as 'pick' | 'find',
 }
@@ -62,6 +66,8 @@ const ICON = {
   back: ico('<path d="M15 6l-6 6 6 6"/>'),
   left: ico('<path d="M15 5l-7 7 7 7"/>', 22),
   right: ico('<path d="M9 5l7 7-7 7"/>', 22),
+  chart: ico('<path d="M4 20h16"/><rect x="5.5" y="12" width="3" height="6" rx="1"/><rect x="10.5" y="7" width="3" height="11" rx="1"/><rect x="15.5" y="3.5" width="3" height="14.5" rx="1"/>', 24),
+  revise: ico('<path d="M3 12s3.5-6.5 9-6.5S21 12 21 12s-3.5 6.5-9 6.5S3 12 3 12z"/><path d="M4 20 20 4"/>'),
   chevron: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
 }
 const NOTE = "Automatic following can be wrong and doesn't replace a qualified teacher."
@@ -74,7 +80,8 @@ $('#app').innerHTML = `
       <span class="where-main"><b id="whereName">Loading…</b>${ICON.chevron}</span>
       <span id="whereSub" class="where-sub">Quran Prompter</span>
     </button>
-    <button id="modeChip" class="chip" aria-haspopup="dialog" aria-controls="settingsSheet"></button>
+    <button id="statsBtn" class="iconbtn" aria-haspopup="dialog" aria-controls="statsSheet" aria-label="Practice stats" title="Practice stats">${ICON.chart}</button>
+    <button id="moreBtn" class="iconbtn" aria-haspopup="dialog" aria-controls="settingsSheet" aria-label="Settings" title="Settings">${ICON.gear.replace('width="26" height="26"', 'width="24" height="24"')}</button>
   </div>
   <div id="status" class="status" role="status" aria-live="polite"></div>
   <div id="progress" class="progress" hidden><div></div></div>
@@ -87,6 +94,12 @@ $('#app').innerHTML = `
   <div id="frameWrap" class="frame-wrap"><div id="frame" class="frame" dir="rtl" lang="ar"><p class="loading" dir="ltr">Loading the mushaf…</p></div></div>
   <button id="pgNext" class="edge chrome next" aria-label="Next page" title="Next page (←)">${ICON.left}</button>
 </main>
+
+<section id="flowWrap" class="flow-wrap" hidden>
+  <button id="flowPrev" class="pill flow-prev" dir="ltr">Previous page</button>
+  <div id="flow" class="flow" dir="rtl" lang="ar"></div>
+  <div id="flowEnd" class="flow-end" aria-hidden="true"></div>
+</section>
 
 <section id="aux" class="aux" aria-live="polite" hidden>
   <div class="aux-key" id="auxKey"></div>
@@ -102,7 +115,7 @@ $('#app').innerHTML = `
   <div class="controls">
     <button id="play" class="ctl" disabled aria-label="Listen to a reciter" aria-keyshortcuts="L">${ICON.listen}<span>Listen</span></button>
     <button id="start" class="ctl main" disabled aria-label="Recite" aria-keyshortcuts="Space">${ICON.mic}<span>Recite</span></button>
-    <button id="moreBtn" class="ctl" aria-haspopup="dialog" aria-controls="settingsSheet" aria-label="Settings">${ICON.gear}<span>Settings</span></button>
+    <button id="revise" class="ctl" aria-pressed="false" aria-keyshortcuts="R" aria-label="Revise: hide the words until you reach them">${ICON.revise}<span>Revise</span></button>
   </div>
 </nav>
 
@@ -133,22 +146,29 @@ $('#app').innerHTML = `
     <button class="done" data-close>Done</button>
   </div>
   <div class="sheet-body settings">
+    <div class="seg-group" role="radiogroup" aria-labelledby="viewTitle">
+      <h3 id="viewTitle">View</h3>
+      <div class="segs">
+        <label class="segopt"><input type="radio" name="view" value="page" id="viewPage"><span>Page<small>15-line mushaf</small></span></label>
+        <label class="segopt"><input type="radio" name="view" value="flow" id="viewFlow"><span>Flowing<small>large text, ayah by ayah</small></span></label>
+      </div>
+    </div>
+    <label class="field" id="sizeRow"><span>Text size <output id="sizeOut"></output></span><input id="size" type="range" min="28" max="120" step="2"></label>
     <div class="choice" role="radiogroup" aria-labelledby="howTitle">
       <h3 id="howTitle">When I tap Recite</h3>
       <label class="opt"><input type="radio" name="src" value="pick" id="srcPick"><span><b>Follow the passage I picked</b><small>Choose a surah and ayah (top of the screen), then recite.</small></span></label>
       <label class="opt"><input type="radio" name="src" value="find" id="srcFind"><span><b>Find my place</b><small>Start anywhere in the Quran; the page finds you. Downloads once.</small></span></label>
     </div>
     <div class="toggles">
-      <label class="toggle"><span>Memorization<small>words appear as you recite</small></span><input id="memo" type="checkbox" role="switch"></label>
-      <label class="toggle"><span>English translation<small>the current ayah, under the page</small></span><input id="tl" type="checkbox" role="switch"></label>
-      <label class="toggle"><span>Transliteration<small>the current ayah, under the page</small></span><input id="translit" type="checkbox" role="switch"></label>
+      <label class="toggle"><span>English translation<small id="tlWhere">the current ayah, under the page</small></span><input id="tl" type="checkbox" role="switch"></label>
+      <label class="toggle"><span>Transliteration<small id="translitWhere">the current ayah, under the page</small></span><input id="translit" type="checkbox" role="switch"></label>
       <label class="toggle" id="fsRow"><span>Full screen</span><input id="fs" type="checkbox" role="switch"></label>
     </div>
     <label class="field"><span>Translation</span><select id="tlId">${TRANSLATIONS.map((t) => `<option value="${t.id}">${t.name}</option>`).join('')}</select></label>
     <label class="field"><span>Reciter for Listen</span><select id="reciter"><option value="7">Loading…</option></select></label>
     <div class="about">
       <h3>How it works</h3>
-      <p>Tap <b>Recite</b> and read aloud: the word you are on lights up and the page turns by itself. <b>Listen</b> plays a reciter. Turn pages by swiping, with the arrow keys, or the arrows beside the page. Tap a word to start from it.</p>
+      <p>Tap <b>Recite</b> and read aloud: the word you are on lights up and the page turns (or scrolls) by itself. <b>Listen</b> plays a reciter. <b>Revise</b> hides the words until your place reaches them, for memorizing: turn it on, then tap Recite. Turn pages by swiping, with the arrow keys, or the arrows beside the page. Tap a word to start from it.</p>
       <p class="warn">${NOTE}</p>
       <h3>Add to your home screen</h3>
       <p id="installHint">iPhone or iPad: tap Share, then Add to Home Screen. Android: open the browser menu and choose Install app.</p>
@@ -157,6 +177,16 @@ $('#app').innerHTML = `
       <p>Text, page layout, translation, reciters and audio timing from Quran.com. Quran fonts provided by <a href="https://quran.foundation/" target="_blank" rel="noopener">Quran Foundation</a> (King Fahd Complex QCF V2). Following a picked passage listens with Quran Lab's TajweedFormer, on this device. Find my place uses <a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa</a> (code MIT; models <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, trained on Tarteel's tlog, CC BY 4.0, and other open data), on this device.</p>
     </div>
   </div>
+</section>
+
+<section id="statsSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="statsTitle" hidden>
+  <div class="grab" aria-hidden="true"></div>
+  <div class="sheet-head">
+    <span></span>
+    <h2 id="statsTitle">Your practice</h2>
+    <button class="done" data-close>Done</button>
+  </div>
+  <div class="sheet-body stats" id="statsBody"></div>
 </section>
 
 <div id="measure" class="measure" aria-hidden="true"></div>
@@ -173,7 +203,10 @@ const whereBtn = $<HTMLButtonElement>('#where')
 const translitInput = $<HTMLInputElement>('#translit')
 const tlInput = $<HTMLInputElement>('#tl')
 const tlIdSel = $<HTMLSelectElement>('#tlId')
-const memoInput = $<HTMLInputElement>('#memo')
+const reviseBtn = $<HTMLButtonElement>('#revise')
+const sizeInput = $<HTMLInputElement>('#size')
+const flowEl = $('#flow')
+const flowWrap = $('#flowWrap')
 const fsInput = $<HTMLInputElement>('#fs')
 const reciterSel = $<HTMLSelectElement>('#reciter')
 const progress = $('#progress')
@@ -209,18 +242,35 @@ window.addEventListener('resize', fit)
 translitInput.checked = prefs.translit
 tlInput.checked = prefs.translation
 tlIdSel.value = String(prefs.translationId)
-memoInput.checked = prefs.memorize
+sizeInput.value = String(prefs.size)
 const applyPrefs = () => {
+  const flow = prefs.view === 'flow'
   frame.classList.toggle('memo', prefs.memorize)
-  $('#aux').hidden = !(prefs.translation || prefs.translit)
+  flowEl.classList.toggle('memo', prefs.memorize)
+  flowEl.classList.toggle('no-translit', !prefs.translit)
+  flowEl.classList.toggle('with-tl', prefs.translation)
+  // the page view shows the current ayah's translation in a panel under the page; the flowing view inline
+  $('#aux').hidden = flow || !(prefs.translation || prefs.translit)
   $('#auxTr').hidden = !prefs.translation
   $('#auxTl').hidden = !prefs.translit
+  $('#tlWhere').textContent = flow ? 'under each ayah' : 'the current ayah, under the page'
+  $('#translitWhere').textContent = flow ? 'under each word' : 'the current ayah, under the page'
+  $('#sizeRow').hidden = !flow
+  document.documentElement.style.setProperty('--quran-size', `${prefs.size}px`)
+  $('#sizeOut').textContent = `${prefs.size}px`
+  reviseBtn.classList.toggle('on', prefs.memorize)
+  reviseBtn.setAttribute('aria-pressed', String(prefs.memorize))
+  reviseBtn.querySelector('span')!.textContent = prefs.memorize ? 'Revise on' : 'Revise'
 }
 applyPrefs()
-translitInput.onchange = () => { prefs.translit = translitInput.checked; store.set('qp.translit', prefs.translit); applyPrefs(); void updateAux() }
-memoInput.onchange = () => { prefs.memorize = memoInput.checked; store.set('qp.memo', prefs.memorize); applyPrefs(); void updateAux() }
-tlInput.onchange = () => { prefs.translation = tlInput.checked; store.set('qp.tl', prefs.translation); applyPrefs(); void updateAux() }
-tlIdSel.onchange = () => { prefs.translationId = Number(tlIdSel.value); store.set('qp.tlId', prefs.translationId); void updateAux() }
+translitInput.onchange = () => { prefs.translit = translitInput.checked; store.set('qp.translit', prefs.translit); applyPrefs(); void updateAux(); recenter() }
+tlInput.onchange = () => { prefs.translation = tlInput.checked; store.set('qp.tl', prefs.translation); applyPrefs(); void updateAux(); void fillFlowTl(); recenter() }
+tlIdSel.onchange = () => {
+  prefs.translationId = Number(tlIdSel.value); store.set('qp.tlId', prefs.translationId)
+  for (const a of ayahs) if (a.ftl) { a.ftl.textContent = ''; delete a.ftl.dataset.tl }
+  void updateAux(); void fillFlowTl()
+}
+sizeInput.oninput = () => { prefs.size = Number(sizeInput.value); store.set('qp.size', prefs.size); applyPrefs(); recenter() }
 reciterSel.onchange = () => { prefs.reciter = Number(reciterSel.value); store.set('qp.reciter', prefs.reciter) }
 
 // full screen is the reader's choice, never requested on its own
@@ -282,7 +332,7 @@ document.querySelectorAll<HTMLElement>('.sheet').forEach((sh) => {
   }
 })
 $('#moreBtn').onclick = () => showSheet($('#settingsSheet'))
-$('#modeChip').onclick = () => showSheet($('#settingsSheet'))
+$('#statsBtn').onclick = () => { renderStats(); showSheet($('#statsSheet')) }
 
 // the surah and ayah picker: surahs, then the ayahs of the one tapped
 const surahList = $('#surahList')
@@ -348,7 +398,7 @@ function updateWhere() {
   const ch = chapterById.get(currentSurah())
   const a = place ? ayahs[place.a] : null
   $('#whereName').textContent = ch ? `${ch.id}. ${ch.name}` : 'Quran Prompter'
-  $('#whereSub').textContent = `${a ? `Ayah ${a.number} · ` : ''}Page ${shownPage || 1}`
+  $('#whereSub').textContent = `${prefs.source === 'find' ? 'Find my place · ' : ''}${a ? `Ayah ${a.number} · ` : ''}Page ${shownPage || 1}`
 }
 
 // install as an app (Chrome, Edge, Android offer a prompt; Safari uses Share > Add to Home Screen)
@@ -367,6 +417,10 @@ interface RAyah {
   uthmani: string
   page: number
   complete: boolean // its ayah-end marker is loaded
+  fwords: HTMLElement[] // the same words in the flowing view
+  fel: HTMLElement | null // the flowing view's block for this ayah
+  fline: HTMLElement | null
+  ftl: HTMLElement | null // its translation, in the flowing view
 }
 let chapters: Chapter[] = []
 const chapterById = new Map<number, Chapter>()
@@ -374,6 +428,7 @@ let ayahs: RAyah[] = []
 let flat: HTMLElement[] = [] // every recited word of the run, in reading order
 let flatStart: number[] = [] // index in flat of each ayah's first word
 let flatPage: number[] = [] // the page of each word in flat
+let fflat: HTMLElement[] = [] // the flowing view's word for each word in flat (same index)
 const pageEls = new Map<number, BuiltPage>()
 const run = { start: 0, end: 0, version: 0 }
 let shownPage = 0
@@ -411,11 +466,13 @@ function addToRun(pages: BuiltPage[]) {
     for (const { w, el } of bp.words) {
       let a = ayahs[ayahs.length - 1]
       if (!a || a.key !== w.key) {
-        a = { key: w.key, surah: w.surah, number: w.ayah, words: [], translit: [], uthmani: '', page: bp.num, complete: false }
+        a = { key: w.key, surah: w.surah, number: w.ayah, words: [], translit: [], uthmani: '', page: bp.num, complete: false, fwords: [], fel: null, fline: null, ftl: null }
+        flowAyah(a, ayahs[ayahs.length - 1])
         ayahs.push(a)
         flatStart.push(flat.length)
       }
-      if (w.type === 'end') { a.complete = true; el.dataset.a = String(ayahs.length - 1); continue }
+      if (w.type === 'end') { a.complete = true; el.dataset.a = String(ayahs.length - 1); flowEnd(a); continue }
+      flowWord(a, w, flat.length)
       el.dataset.f = String(flat.length)
       a.words.push(el)
       a.translit.push(w.translit)
@@ -425,7 +482,134 @@ function addToRun(pages: BuiltPage[]) {
     }
     bp.el.remove()
   }
+  void fillFlowTl()
 }
+
+// ---------- the flowing view: the run's ayahs one after another, large text (the same words, mirrored) ----------
+function flowAyah(a: RAyah, prev: RAyah | undefined) {
+  if (prev && prev.page !== a.page) {
+    const d = document.createElement('div')
+    d.className = 'fpage'; d.dir = 'ltr'; d.lang = 'en'
+    d.textContent = `Page ${a.page}`
+    flowEl.append(d)
+  }
+  const ch = chapterById.get(a.surah)
+  if (a.number === 1 && ch) {
+    const h = document.createElement('header')
+    h.className = 'surah-title'
+    h.innerHTML = `<span class="ar-name"></span><span class="en-name" dir="ltr" lang="en"></span>`
+    h.querySelector('.ar-name')!.textContent = ch.nameArabic
+    h.querySelector('.en-name')!.textContent = `${ch.id}. ${ch.name} · ${ch.translated}`
+    flowEl.append(h)
+    if (ch.bismillahPre && bismillah) {
+      const b = document.createElement('p')
+      b.className = 'fbism'
+      b.textContent = bismillah.map((w) => w.uthmani).join(' ')
+      flowEl.append(b)
+    }
+  }
+  const el = document.createElement('div')
+  el.className = 'ayah'
+  const line = document.createElement('p')
+  line.className = 'line'
+  const tl = document.createElement('p')
+  tl.className = 'tl'; tl.dir = 'ltr'; tl.lang = 'en'
+  el.append(line, tl)
+  flowEl.append(el)
+  a.fel = el; a.fline = line; a.ftl = tl
+}
+function flowWord(a: RAyah, w: PWord, f: number) {
+  const span = document.createElement('span')
+  span.className = 'w'
+  span.dataset.f = String(f)
+  const ar = document.createElement('span')
+  ar.className = 'ar'
+  ar.textContent = w.uthmani || w.text
+  span.append(ar)
+  if (w.translit) {
+    const tr = document.createElement('span')
+    tr.className = 'tr'; tr.dir = 'ltr'; tr.lang = 'en'
+    tr.textContent = w.translit
+    span.append(tr)
+  }
+  a.fline!.append(span, ' ')
+  a.fwords.push(span)
+  fflat[f] = span
+}
+function flowEnd(a: RAyah) {
+  const num = document.createElement('span')
+  num.className = 'num'; num.dir = 'ltr'
+  num.textContent = String(a.number)
+  num.setAttribute('aria-label', `Ayah ${a.number}`)
+  a.fline?.append(num)
+}
+
+/** The flowing view's inline translations, page by page, for ayahs that have none yet. */
+let flowTlBusy = false
+async function fillFlowTl() {
+  if (!prefs.translation || prefs.view !== 'flow' || flowTlBusy) return
+  flowTlBusy = true
+  try {
+    for (;;) {
+      const want = String(prefs.translationId)
+      const a0 = ayahs.find((a) => a.ftl && a.ftl.dataset.tl !== want)
+      if (!a0) break
+      const list = ayahs
+      const map = await loadPageTranslations(a0.page, prefs.translationId)
+      if (list !== ayahs || want !== String(prefs.translationId)) continue
+      for (const a of ayahs) if (a.page === a0.page && a.ftl) { a.ftl.textContent = map.get(a.key) ?? ''; a.ftl.dataset.tl = want }
+      // the text grew above or around the place: keep the current word on the reading line
+      recenter()
+    }
+  } catch (e) {
+    setStatus(`${(e as Error).message}. The translation will show when the connection is back.`)
+  } finally { flowTlBusy = false }
+}
+
+let scrollAnim = 0
+/** Keep the current word on the reading line (flowing view): glide only when the line changed. */
+function centerOn(el: HTMLElement | undefined, force = false) {
+  if (!el || prefs.view !== 'flow') return
+  const r = el.getBoundingClientRect()
+  const c = r.top + r.height / 2
+  const target = window.innerHeight * 0.42
+  if (!force && Math.abs(c - target) < r.height * 0.6) return
+  const to = Math.max(0, window.scrollY + c - target)
+  if (reducedMotion) { window.scrollTo({ top: to }); return }
+  cancelAnimationFrame(scrollAnim)
+  const from = window.scrollY
+  const t0 = performance.now()
+  const step = (t: number) => {
+    const k = Math.min(1, (t - t0) / 650)
+    window.scrollTo({ top: from + (to - from) * (1 - Math.pow(1 - k, 3)) })
+    if (k < 1) scrollAnim = requestAnimationFrame(step)
+  }
+  scrollAnim = requestAnimationFrame(step)
+}
+function recenter() { if (prefs.view === 'flow' && cur >= 0) requestAnimationFrame(() => centerOn(fflat[cur], true)) }
+window.addEventListener('resize', recenter)
+
+// more ayahs load as the reader scrolls to the end of the flowing view
+new IntersectionObserver((es) => {
+  if (prefs.view === 'flow' && es.some((e) => e.isIntersecting) && run.end < LAST_PAGE && ayahs.length) void extendRun()
+}, { rootMargin: '600px 0px' }).observe($('#flowEnd'))
+$('#flowPrev').onclick = () => { void turn(-1) }
+
+function applyView(v: 'page' | 'flow') {
+  prefs.view = v
+  store.set('qp.view', v)
+  ;($('#viewPage') as HTMLInputElement).checked = v === 'page'
+  ;($('#viewFlow') as HTMLInputElement).checked = v === 'flow'
+  document.body.classList.toggle('view-flow', v === 'flow')
+  stage.hidden = v === 'flow'
+  flowWrap.hidden = v !== 'flow'
+  applyPrefs()
+  fit()
+  if (v === 'flow') { void fillFlowTl(); if (cur >= 0) requestAnimationFrame(() => centerOn(fflat[cur], true)); else window.scrollTo({ top: 0 }) }
+  else { window.scrollTo({ top: 0 }); if (cur >= 0 && flatPage[cur] !== shownPage) showPage(flatPage[cur]); void updateAux() }
+}
+$('#viewPage').onchange = () => applyView('page')
+$('#viewFlow').onchange = () => applyView('flow')
 
 /** Start a new run at `page` (one page before it too, so turning back once stays in the run). */
 async function resetRun(page: number) {
@@ -436,7 +620,8 @@ async function resetRun(page: number) {
   const built = await Promise.all(nums.map(preparePage))
   if (version !== run.version) return false
   clearMarks()
-  ayahs = []; flat = []; flatStart = []; flatPage = []
+  ayahs = []; flat = []; flatStart = []; flatPage = []; fflat = []
+  flowEl.innerHTML = ''
   pageEls.clear()
   addToRun(built)
   run.start = start; run.end = end
@@ -519,6 +704,7 @@ let lastSavedAyah = ''
 
 function clearMarks() {
   frame.querySelectorAll('.now,.done,.hl').forEach((e) => e.classList.remove('now', 'done', 'hl'))
+  flowEl.querySelectorAll('.now,.done,.hl,.past,.current').forEach((e) => e.classList.remove('now', 'done', 'hl', 'past', 'current'))
   for (const bp of pageEls.values()) bp.el.querySelectorAll('.now,.done,.hl').forEach((e) => e.classList.remove('now', 'done', 'hl'))
   cur = -1; wholeAyah = -1; place = null
 }
@@ -532,11 +718,14 @@ function mark(a: number, w: number) {
   if (f === cur && (whole ? wholeAyah === a : wholeAyah < 0)) return
   const lo = Math.min(cur < 0 ? 0 : cur, f)
   const hi = Math.max(cur, f)
-  for (let i = lo; i <= hi && i < flat.length; i++) flat[i].classList.toggle('done', i < f)
-  if (cur >= 0) flat[cur]?.classList.remove('now')
-  if (wholeAyah >= 0 && (wholeAyah !== a || !whole)) { ayahs[wholeAyah]?.words.forEach((e) => e.classList.remove('hl')); wholeAyah = -1 }
-  if (whole) { ayahs[a].words.forEach((e) => e.classList.add('hl')); wholeAyah = a }
-  else flat[f].classList.add('now')
+  for (let i = lo; i <= hi && i < flat.length; i++) { flat[i].classList.toggle('done', i < f); fflat[i]?.classList.toggle('done', i < f) }
+  if (cur >= 0) { flat[cur]?.classList.remove('now'); fflat[cur]?.classList.remove('now') }
+  if (wholeAyah >= 0 && (wholeAyah !== a || !whole)) { const wa = ayahs[wholeAyah]; wa?.words.forEach((e) => e.classList.remove('hl')); wa?.fwords.forEach((e) => e.classList.remove('hl')); wholeAyah = -1 }
+  if (whole) { ayahs[a].words.forEach((e) => e.classList.add('hl')); ayahs[a].fwords.forEach((e) => e.classList.add('hl')); wholeAyah = a }
+  else { flat[f].classList.add('now'); fflat[f]?.classList.add('now') }
+  // the flowing view's ayah blocks: which are behind the place (their translation shows in Revise)
+  const prevA = cur >= 0 ? ayahOfFlat(cur) : 0
+  for (let i = Math.min(prevA, a); i <= Math.max(prevA, a) && i < ayahs.length; i++) { ayahs[i].fel?.classList.toggle('past', i < a); ayahs[i].fel?.classList.toggle('current', i === a) }
   cur = f
   place = { a, w: word }
   // the reader reached another page: turn to it
@@ -548,6 +737,7 @@ function mark(a: number, w: number) {
     updateWhere()
     $('#srAyah').textContent = ay.uthmani
   }
+  if (prefs.view === 'flow') centerOn(fflat[f])
   void updateAux()
 }
 
@@ -562,7 +752,7 @@ function firstOnPage(n: number): { a: number; w: number } | null {
 // ---------- the panel under the page: the current ayah's translation and transliteration ----------
 let auxFor = ''
 async function updateAux() {
-  if (!place || !(prefs.translation || prefs.translit)) return
+  if (!place || prefs.view === 'flow' || !(prefs.translation || prefs.translit)) return
   const a = ayahs[place.a]
   const ch = chapterById.get(a.surah)
   $('#auxKey').textContent = `${ch ? ch.name : `Surah ${a.surah}`} · ayah ${a.number}`
@@ -605,6 +795,7 @@ async function turn(d: 1 | -1) {
     if (!first) return
     if (mode === 'play') { void playAyah(first.a).catch((e) => { setStatus(friendly(e)); stopPlay() }); return }
     mark(first.a, first.w)
+    if (prefs.view === 'flow') centerOn(fflat[cur], true)
     // a take already open goes on from the new page
     if (mode === 'recite' && prefs.source === 'pick' && follower && units && unitsFor === run.version) follower.pos = unitBeforePlace(units)
     if (mode === 'idle') setStatus(`Page ${target}. Tap Recite, or Listen.`)
@@ -670,17 +861,18 @@ function setMode(m: Mode) {
   playBtn.classList.toggle('on', m === 'play')
   whereBtn.classList.toggle('locked', m !== 'idle')
   for (const id of ['#srcPick', '#srcFind']) ($(id) as HTMLInputElement).disabled = m !== 'idle'
-  if (m === 'idle') { clearTimeout(hideTimer); document.body.classList.remove('chrome-hidden'); void keepAwake(false) }
+  if (m === 'recite' && prefs.memorize) countRevise()
+  if (m === 'idle') { reviseCounted = false; clearTimeout(hideTimer); document.body.classList.remove('chrome-hidden'); void keepAwake(false); stats.save() }
   else { closeSheet(); scheduleHide(); void keepAwake(true) }
 }
 
-frame.addEventListener('click', (e) => {
+function onTextTap(e: MouseEvent, list: () => HTMLElement[]) {
   if (performance.now() - suppressClick < 400) return
   if (mode === 'idle') {
     // tap a word to start from it
     const w = (e.target as HTMLElement).closest('.w') as HTMLElement | null
     const f = w?.dataset.f ? Number(w.dataset.f) : -1
-    if (f < 0 || flat[f] !== w) return
+    if (f < 0 || list()[f] !== w) return
     const a = ayahOfFlat(f)
     mark(a, f - flatStart[a])
     setStatus(`Ready from ayah ${ayahs[a].number}, word ${f - flatStart[a] + 1}. Tap Recite, or Listen.`)
@@ -688,11 +880,13 @@ frame.addEventListener('click', (e) => {
   }
   if (document.body.classList.contains('chrome-hidden')) showChrome()
   else { clearTimeout(hideTimer); document.body.classList.add('chrome-hidden') }
-})
+}
+frame.addEventListener('click', (e) => onTextTap(e, () => flat))
+flowEl.addEventListener('click', (e) => onTextTap(e, () => fflat))
 // a tap anywhere outside the page (the margins, the header, the bar) brings the controls back too
 document.addEventListener('pointerdown', (e) => {
   if (mode === 'idle' || !document.body.classList.contains('chrome-hidden')) return
-  if (!(e.target as HTMLElement).closest('#frame')) showChrome(5000)
+  if (!(e.target as HTMLElement).closest('#frame, #flow')) showChrome(5000)
 })
 for (const el of [top, dock]) el.addEventListener('pointerdown', () => { if (mode !== 'idle') showChrome(5000) })
 document.addEventListener('visibilitychange', () => {
@@ -820,7 +1014,7 @@ async function runTake(m: Model): Promise<{ reason: string; chunks: number }> {
     if (version !== run.version) continue
     const heard = chunk.decoded.tokens.map((t) => t.id).filter((id) => id !== m.tokens.wordBar && id !== m.tokens.blank)
     const p = f.update(heard)
-    if (p !== null) { moved = true; mark(us[p].ayahIdx, us[p].word) }
+    if (p !== null) { moved = true; mark(us[p].ayahIdx, us[p].word); noteReached() }
     if (import.meta.env.DEV) (window as any).__qp = { chunks, heard: heard.length, units: us.length, pos: f.pos, text: chunk.decoded.text?.slice(-60) }
     if (f.pos === us.length - 1 && run.end >= LAST_PAGE && mode === 'recite') { await s.finish().catch(() => {}); reason = 'end' }
   }
@@ -943,6 +1137,7 @@ async function playAyah(i: number) {
   if (!info) { setStatus(`No audio for ${ay.key} from this reciter.`); stopPlay(); return }
   playIdx = i
   audioRun = run.version
+  stats.practised(ay.surah)
   audio.src = info.url
   const nx = ayahs[i + 1]
   if (nx) void audioFor(nx.surah).then((m2) => { const n2 = m2.get(nx.key); if (n2) nextAudio.src = n2.url }).catch(() => {})
@@ -989,9 +1184,7 @@ function setSource(src: 'pick' | 'find', announce = true) {
   ;($('#srcPick') as HTMLInputElement).checked = src === 'pick'
   ;($('#srcFind') as HTMLInputElement).checked = src === 'find'
   document.body.classList.toggle('find', src === 'find')
-  const chip = $('#modeChip')
-  chip.textContent = src === 'find' ? 'Find my place' : 'Picked passage'
-  chip.setAttribute('aria-label', `Recite mode: ${src === 'find' ? 'Find my place' : 'follow the picked passage'}. Change in Settings.`)
+  if (chapters.length) updateWhere()
   if (mode === 'idle' && announce) {
     setStatus(src === 'find'
       ? 'Find my place: tap Recite and start anywhere in the Quran. The page finds you.'
@@ -1032,8 +1225,9 @@ async function jump() {
       const p = pending
       pending = null
       const ai = ayahs.findIndex((a) => a.surah === p.surah && a.number === p.ayah)
-      if (ai >= 0) { mark(ai, p.word - 1); continue }
+      if (ai >= 0) { mark(ai, p.word - 1); noteReached(); continue }
       if (await openAt(p.surah, p.ayah, p.word - 1)) {
+        noteReached()
         const ch = chapterById.get(p.surah)
         setStatus(`Found you in ${ch ? ch.name : `surah ${p.surah}`}, ayah ${p.ayah}.`)
       }
@@ -1083,6 +1277,86 @@ startBtn.onclick = () => {
   else void startRecite()
 }
 playBtn.onclick = () => { void startPlay() }
+
+// ---------- Revise: words stay hidden until the reader's place reaches them (memorization) ----------
+// One tap arms it (or turns it off); it does not start the microphone. Recite then follows as usual.
+let reviseCounted = false
+function countRevise() { if (!reviseCounted) { reviseCounted = true; stats.reviseSession() } }
+reviseBtn.onclick = () => {
+  prefs.memorize = !prefs.memorize
+  store.set('qp.memo', prefs.memorize)
+  applyPrefs()
+  void updateAux()
+  if (prefs.memorize && mode === 'recite') countRevise()
+  if (mode === 'idle') setStatus(prefs.memorize
+    ? 'Revise is on: the words stay hidden until you reach them. Tap Recite.'
+    : 'Revise is off: all the words show.')
+  else showChrome()
+}
+
+// ---------- practice stats (this browser only): time and the place reached, never how well ----------
+function noteReached() {
+  if (!place) return
+  const a = ayahs[place.a]
+  stats.reached(a.surah, a.number, flatPage[cur] ?? a.page)
+}
+let tickAt = performance.now()
+setInterval(() => {
+  const now = performance.now()
+  const sec = Math.min(2, (now - tickAt) / 1000)
+  tickAt = now
+  if (document.visibilityState !== 'visible') return
+  if (mode === 'play' && !audio.paused) stats.addTime('listen', sec)
+  else if (mode === 'recite' && (session || findTake)) stats.addTime('recite', sec)
+}, 1000)
+window.addEventListener('pagehide', () => stats.save())
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') stats.save() })
+
+const fmtMin = (sec: number) => {
+  const m = Math.floor(sec / 60)
+  if (sec > 0 && m === 0) return '<1 min'
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`
+}
+function fmtDay(key: string) {
+  const t = stats.dayKey()
+  const y = stats.dayKey(new Date(Date.now() - 864e5))
+  if (key === t) return 'Today'
+  if (key === y) return 'Yesterday'
+  const [yy, mm, dd] = key.split('-').map(Number)
+  return new Date(yy, mm - 1, dd).toLocaleDateString('en', { day: 'numeric', month: 'short' })
+}
+function renderStats() {
+  const s = stats.summary()
+  const body = $('#statsBody')
+  const max = Math.max(60, ...s.week.map((d) => d.sec))
+  const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!))
+  body.innerHTML = `
+    <div class="tiles">
+      <div class="tile"><b>${fmtMin(s.todaySec)}</b><span>Today</span></div>
+      <div class="tile"><b>${fmtMin(s.weekSec)}</b><span>Last 7 days</span></div>
+      <div class="tile"><b>${s.streak}</b><span>Day streak</span></div>
+    </div>
+    <div class="chart" role="img" aria-label="Practice minutes, last 7 days: ${s.week.map((d) => `${d.label} ${Math.floor(d.sec / 60)}`).join(', ')}">
+      ${s.week.map((d) => `<div class="col${d.label === 'Today' ? ' today' : ''}"><small>${d.sec ? (d.sec < 60 ? '<1' : Math.floor(d.sec / 60)) : ''}</small><i style="height:${d.sec ? Math.max(4, Math.round((d.sec / max) * 100)) : 0}%"></i><span>${d.label === 'Today' ? 'Today' : d.label}</span></div>`).join('')}
+    </div>
+    <p class="stats-note">Minutes with Recite or Listen on. A day counts for the streak after a minute.</p>
+    <div class="facts">
+      <div><span>Ayahs reached while reciting</span><b>${s.ayahs}</b></div>
+      <div><span>Pages reached while reciting</span><b>${s.pages}</b></div>
+      <div><span>Listen time</span><b>${fmtMin(s.listenSec)}</b></div>
+      <div><span>Revise sessions</span><b>${s.revise}</b></div>
+    </div>
+    <h3>Surahs practised</h3>
+    ${s.surahs.length ? `<ul class="slist">${s.surahs.map((x) => { const c = chapterById.get(x.surah); return `<li><span>${x.surah}. ${esc(c ? c.name : 'Surah')}</span><small>${fmtDay(x.last)}</small></li>` }).join('')}</ul>` : '<p class="stats-note">None yet. Tap Recite or Listen to begin.</p>'}
+    <p class="stats-note">Kept only in this browser. It counts time and the place you reached, never how well you recited.</p>
+    <div class="reset" id="resetRow"><button class="pill" id="resetStats">Reset stats</button></div>`
+  $('#resetStats').onclick = () => {
+    const row = $('#resetRow')
+    row.innerHTML = '<span>Erase all practice stats on this device?</span><button class="pill" id="resetNo">Cancel</button><button class="pill danger" id="resetYes">Erase</button>'
+    $('#resetNo').onclick = renderStats
+    $('#resetYes').onclick = () => { stats.reset(); renderStats(); setStatus('Practice stats erased.') }
+  }
+}
 document.addEventListener('keydown', (e) => {
   if (openSheet || e.ctrlKey || e.metaKey || e.altKey) return
   const t = e.target as HTMLElement
@@ -1093,6 +1367,7 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'ArrowRight' || k === 'PageUp') { e.preventDefault(); void turn(-1) }
   else if (k === ' ' && !t.closest('button')) { e.preventDefault(); startBtn.click() }
   else if ((k === 'l' || k === 'L') && !t.closest('button')) { e.preventDefault(); playBtn.click() }
+  else if ((k === 'r' || k === 'R') && !t.closest('button')) { e.preventDefault(); reviseBtn.click() }
 })
 
 // ---------- moving the place: a chosen passage ----------
@@ -1113,6 +1388,7 @@ async function goTo(surah: number, ayah: number) {
 // ---------- boot ----------
 async function boot() {
   const last = readLast()
+  applyView(prefs.view)
   fit()
   void loadCommonFonts().then(() => document.documentElement.classList.add('names-ready'))
   try {
@@ -1135,6 +1411,7 @@ async function boot() {
       setStatus(`Welcome back: ${ch ? ch.name : `surah ${s}`}, ayah ${a}.`)
     }
     playBtn.disabled = false
+    if (prefs.view === 'flow') recenter()
   } catch (e) {
     frame.innerHTML = `<p class="loading" dir="ltr"></p>`
     frame.querySelector('p')!.textContent = `${(e as Error).message}. Check your connection and reload.`
