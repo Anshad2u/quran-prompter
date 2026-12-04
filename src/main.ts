@@ -32,7 +32,7 @@ const store = {
   set(k: string, v: number | boolean | string) { localStorage.setItem(k, typeof v === 'boolean' ? (v ? '1' : '0') : String(v)) },
 }
 const prefs = {
-  size: store.num('qp.size', 52),
+  size: store.num('qp.size', innerWidth < 520 ? 40 : 52),
   translit: store.bool('qp.translit', false),
   translation: store.bool('qp.tl', false),
   translationId: store.num('qp.tlId', 20),
@@ -47,51 +47,109 @@ function readLast(): Last | null {
 }
 function saveLast(l: Last) { localStorage.setItem('qp.last', JSON.stringify(l)) }
 
+// small line icons drawn for this app (24px grid, stroke = currentColor)
+const ico = (d: string) => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
+const ICON = {
+  up: ico('<path d="M6 15l6-6 6 6"/>'),
+  down: ico('<path d="M6 9l6 6 6-6"/>'),
+  mic: ico('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>'),
+  stop: ico('<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>'),
+  listen: ico('<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>'),
+  pause: ico('<path d="M9 6v12M15 6v12"/>'),
+  menu: ico('<path d="M4 7h16M4 12h16M4 17h10"/>'),
+  back: ico('<path d="M15 6l-6 6 6 6"/>'),
+  chevron: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+}
+
 $('#app').innerHTML = `
-<div id="top" class="chrome top">
-  <header class="bar">
-    <div class="brand"><img src="${import.meta.env.BASE_URL}icon.png" alt="" width="26" height="26"><span>Quran Prompter</span></div>
-    <button id="settingsBtn" class="ghost" aria-expanded="false" aria-controls="settings">Settings</button>
-  </header>
-  <div id="resume" class="resume" hidden>
-    <button id="resumeBtn" class="resume-btn"><span>Continue where you stopped</span><b id="resumeWhere"></b></button>
-    <button id="resumeX" class="ghost icon" aria-label="Dismiss">✕</button>
+<header id="top" class="chrome top">
+  <div class="bar">
+    <img class="logo" src="${import.meta.env.BASE_URL}icon-192.png" alt="" width="30" height="30">
+    <button id="where" class="where" aria-haspopup="dialog" aria-controls="pickSheet" disabled>
+      <span class="where-main"><b id="whereName">Loading…</b>${ICON.chevron}</span>
+      <span id="whereSub" class="where-sub">Quran Prompter</span>
+    </button>
+    <button id="settingsBtn" class="iconbtn" aria-haspopup="dialog" aria-controls="settingsSheet" aria-label="Menu and settings">${ICON.menu}</button>
   </div>
+  <div id="status" class="status" role="status" aria-live="polite"></div>
+  <div id="progress" class="progress" hidden><div></div></div>
+</header>
+
+<div id="live" class="live" aria-hidden="true"><i></i><span></span></div>
+
+<section id="resume" class="resume" hidden>
+  <button id="resumeBtn" class="resume-btn"><span>Continue where you stopped</span><b id="resumeWhere"></b></button>
+  <button id="resumeX" class="iconbtn small" aria-label="Dismiss">✕</button>
+</section>
+
+<main id="page" class="page" dir="rtl" lang="ar"></main>
+<footer class="page-foot">
+  <p>Automatic following can be wrong and doesn't replace a qualified teacher.</p>
+</footer>
+
+<nav id="dock" class="chrome dock" aria-label="Prompter controls">
   <div class="modes" role="radiogroup" aria-label="How to start">
     <button id="srcPick" role="radio" class="seg">Pick a passage</button>
     <button id="srcFind" role="radio" class="seg">Find my place</button>
   </div>
-  <section class="setup">
-    <label class="field"><span>Surah</span><select id="surah" disabled><option>Loading…</option></select></label>
-    <label class="field small"><span>From ayah</span><input id="ayah" type="number" min="1" value="1" inputmode="numeric"></label>
-  </section>
-  <section id="settings" class="settings" hidden>
-    <label class="field grow"><span>Text size</span><input id="size" type="range" min="32" max="120" step="2"></label>
+  <div class="controls">
+    <button id="play" class="ctl" disabled aria-label="Listen to a reciter">${ICON.listen}<span>Listen</span></button>
+    <button id="prev" class="ctl" aria-label="Previous ayah" aria-keyshortcuts="P">${ICON.up}<span>Previous</span></button>
+    <button id="start" class="ctl main" disabled aria-label="Recite">${ICON.mic}<span>Recite</span></button>
+    <button id="next" class="ctl" aria-label="Next ayah" aria-keyshortcuts="N">${ICON.down}<span>Next</span></button>
+    <button id="moreBtn" class="ctl" aria-haspopup="dialog" aria-controls="settingsSheet" aria-label="Settings">${ICON.menu}<span>Settings</span></button>
+  </div>
+  <p class="note">Automatic following can be wrong and doesn't replace a qualified teacher.</p>
+</nav>
+
+<div id="scrim" class="scrim" hidden></div>
+
+<section id="pickSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="pickTitle" hidden>
+  <div class="grab" aria-hidden="true"></div>
+  <div class="sheet-head">
+    <button id="pickBack" class="iconbtn small" aria-label="All surahs" hidden>${ICON.back}</button>
+    <h2 id="pickTitle">Choose a surah</h2>
+    <button class="done" data-close>Done</button>
+  </div>
+  <div id="pickSurahs" class="sheet-body">
+    <input id="surahSearch" class="search" type="search" placeholder="Search by name or number" autocomplete="off" aria-label="Search surahs">
+    <ul id="surahList" class="list" role="list"></ul>
+  </div>
+  <div id="pickAyahs" class="sheet-body" hidden>
+    <p class="hint">Start from ayah</p>
+    <div id="ayahGrid" class="grid"></div>
+  </div>
+</section>
+
+<section id="settingsSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="setTitle" hidden>
+  <div class="grab" aria-hidden="true"></div>
+  <div class="sheet-head">
+    <span></span>
+    <h2 id="setTitle">Settings</h2>
+    <button class="done" data-close>Done</button>
+  </div>
+  <div class="sheet-body settings">
+    <label class="field"><span>Text size <output id="sizeOut"></output></span><input id="size" type="range" min="28" max="120" step="2"></label>
     <div class="toggles">
-      <label class="toggle"><input id="memo" type="checkbox"><span>Memorization (words appear as you recite)</span></label>
-      <label class="toggle"><input id="tl" type="checkbox"><span>English translation</span></label>
-      <label class="toggle"><input id="translit" type="checkbox"><span>Transliteration</span></label>
+      <label class="toggle"><span>Memorization<small>words appear as you recite</small></span><input id="memo" type="checkbox" role="switch"></label>
+      <label class="toggle"><span>English translation</span><input id="tl" type="checkbox" role="switch"></label>
+      <label class="toggle"><span>Transliteration</span><input id="translit" type="checkbox" role="switch"></label>
     </div>
     <label class="field"><span>Translation</span><select id="tlId">${TRANSLATIONS.map((t) => `<option value="${t.id}">${t.name}</option>`).join('')}</select></label>
     <label class="field"><span>Reciter for Listen</span><select id="reciter"><option value="7">Loading…</option></select></label>
-    <p class="credit">Text, translation, reciters and audio timing from Quran.com. Pick a passage listens with Quran Lab's TajweedFormer, on this device. Find my place listens with Tilawa, on this device.</p>
-  </section>
-  <div id="status" class="status" role="status" aria-live="polite"></div>
-  <div id="progress" class="progress" hidden><div></div></div>
-</div>
-
-<div id="live" class="live" aria-hidden="true"><i></i><span></span></div>
-
-<main id="page" class="page" dir="rtl" lang="ar"></main>
-
-<footer id="dock" class="chrome dock">
-  <div class="actions">
-    <button id="play" class="secondary" disabled aria-label="Listen to a reciter">▶ Listen</button>
-    <button id="start" class="primary" disabled>Recite</button>
+    <div class="about">
+      <h3>How it works</h3>
+      <p><b>Pick a passage</b>: choose a surah and ayah, tap Recite, and the page follows you word by word. <b>Find my place</b>: tap Recite and start anywhere; the page finds you. <b>Previous / Next</b> move the starting place by one ayah; you can also tap a word to start from it.</p>
+      <p class="warn">Automatic following can be wrong and doesn't replace a qualified teacher.</p>
+      <h3>Add to your home screen</h3>
+      <p id="installHint">iPhone or iPad: tap Share, then Add to Home Screen. Android: open the browser menu and choose Install app. It then opens full screen like an app.</p>
+      <button id="installBtn" class="pill" hidden>Install app</button>
+      <h3>Credits</h3>
+      <p>Text, translation, reciters and audio timing from Quran.com. Pick a passage listens with Quran Lab's TajweedFormer, on this device. Find my place uses <a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa</a> (code MIT; models <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, trained on Tarteel's tlog, CC BY 4.0, and other open data), on this device.</p>
+    </div>
   </div>
-  <p class="note">Automatic following can be wrong and doesn't replace a qualified teacher.</p>
-  <p class="note attr">Find my place uses <a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa</a> (code MIT; models <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, trained on Tarteel's tlog, CC BY 4.0, and other open data).</p>
-</footer>
+</section>
+
 <audio id="audio" preload="auto"></audio>
 <pre id="sample" class="sample" hidden></pre>
 `
@@ -100,8 +158,9 @@ const page = $('#page')
 const statusEl = $('#status')
 const startBtn = $<HTMLButtonElement>('#start')
 const playBtn = $<HTMLButtonElement>('#play')
-const surahSel = $<HTMLSelectElement>('#surah')
-const ayahInput = $<HTMLInputElement>('#ayah')
+const prevBtn = $<HTMLButtonElement>('#prev')
+const nextBtn = $<HTMLButtonElement>('#next')
+const whereBtn = $<HTMLButtonElement>('#where')
 const sizeInput = $<HTMLInputElement>('#size')
 const translitInput = $<HTMLInputElement>('#translit')
 const tlInput = $<HTMLInputElement>('#tl')
@@ -111,8 +170,18 @@ const reciterSel = $<HTMLSelectElement>('#reciter')
 const progress = $('#progress')
 const audio = $<HTMLAudioElement>('#audio')
 const live = $('#live')
+const dock = $('#dock')
 
 function setStatus(text: string) { statusEl.textContent = text }
+
+// the passage on screen: its surah and the ayah the page starts from
+let surahNow = 1
+let fromAyah = 1
+
+// keep the page clear of the bottom bar, whatever its height (safe area, wrapping)
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty('--dock-h', `${Math.ceil(dock.getBoundingClientRect().height)}px`)
+}).observe(dock)
 
 // ---------- settings ----------
 sizeInput.value = String(prefs.size)
@@ -122,6 +191,7 @@ tlIdSel.value = String(prefs.translationId)
 memoInput.checked = prefs.memorize
 const applyPrefs = () => {
   document.documentElement.style.setProperty('--quran-size', `${prefs.size}px`)
+  $('#sizeOut').textContent = `${prefs.size}px`
   page.classList.toggle('no-translit', !prefs.translit)
   page.classList.toggle('no-tl', !prefs.translation)
   page.classList.toggle('memo', prefs.memorize)
@@ -133,10 +203,116 @@ memoInput.onchange = () => { prefs.memorize = memoInput.checked; store.set('qp.m
 tlInput.onchange = () => { prefs.translation = tlInput.checked; store.set('qp.tl', prefs.translation); applyPrefs(); void fillTranslations() }
 tlIdSel.onchange = () => { prefs.translationId = Number(tlIdSel.value); store.set('qp.tlId', prefs.translationId); void fillTranslations(true) }
 reciterSel.onchange = () => { prefs.reciter = Number(reciterSel.value); store.set('qp.reciter', prefs.reciter) }
-$('#settingsBtn').onclick = () => {
-  const s = $('#settings'); s.hidden = !s.hidden
-  $('#settingsBtn').setAttribute('aria-expanded', String(!s.hidden))
+
+// ---------- bottom sheets ----------
+const scrim = $('#scrim')
+let openSheet: HTMLElement | null = null
+let sheetReturn: HTMLElement | null = null
+function showSheet(el: HTMLElement) {
+  if (openSheet) closeSheet()
+  sheetReturn = document.activeElement as HTMLElement | null
+  openSheet = el
+  scrim.hidden = false
+  el.hidden = false
+  document.body.classList.add('sheet-open')
+  requestAnimationFrame(() => { scrim.classList.add('in'); el.classList.add('in') })
+  ;(el.querySelector<HTMLElement>('.done'))?.focus({ preventScroll: true })
 }
+function closeSheet() {
+  const el = openSheet
+  if (!el) return
+  openSheet = null
+  el.classList.remove('in'); scrim.classList.remove('in')
+  el.style.transform = ''
+  document.body.classList.remove('sheet-open')
+  setTimeout(() => { if (openSheet !== el) { el.hidden = true; if (!openSheet) scrim.hidden = true } }, 260)
+  sheetReturn?.focus({ preventScroll: true })
+}
+scrim.onclick = closeSheet
+document.querySelectorAll<HTMLElement>('[data-close]').forEach((b) => (b.onclick = closeSheet))
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && openSheet) closeSheet() })
+// drag a sheet down by its handle or title row to close it
+document.querySelectorAll<HTMLElement>('.sheet').forEach((sh) => {
+  let y0 = -1
+  for (const h of sh.querySelectorAll<HTMLElement>('.grab, .sheet-head')) {
+    h.addEventListener('pointerdown', (e) => { if ((e.target as HTMLElement).closest('button')) return; y0 = e.clientY; h.setPointerCapture(e.pointerId) })
+    h.addEventListener('pointermove', (e) => { if (y0 >= 0) { sh.classList.add('dragging'); sh.style.transform = `translate(-50%, ${Math.max(0, e.clientY - y0)}px)` } })
+    const end = (e: PointerEvent) => {
+      if (y0 < 0) return
+      const dy = e.clientY - y0; y0 = -1
+      sh.classList.remove('dragging')
+      if (dy > 90) closeSheet(); else sh.style.transform = ''
+    }
+    h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end)
+  }
+})
+$('#settingsBtn').onclick = () => showSheet($('#settingsSheet'))
+$('#moreBtn').onclick = () => showSheet($('#settingsSheet'))
+
+// the surah and ayah picker: surahs, then the ayahs of the one tapped
+const surahList = $('#surahList')
+const surahSearch = $<HTMLInputElement>('#surahSearch')
+function pickLevel(surah: number | null) {
+  $('#pickSurahs').hidden = surah !== null
+  $('#pickAyahs').hidden = surah === null
+  $('#pickBack').hidden = surah === null
+  const ch = surah === null ? null : chapters.find((c) => c.id === surah)
+  $('#pickTitle').textContent = ch ? `${ch.id}. ${ch.name}` : 'Choose a surah'
+  if (ch) {
+    const grid = $('#ayahGrid')
+    grid.innerHTML = ''
+    for (let i = 1; i <= ch.verses; i++) {
+      const b = document.createElement('button')
+      b.className = 'num-btn'
+      b.textContent = String(i)
+      if (ch.id === surahNow && place && ayahs[place.a]?.number === i) b.classList.add('here')
+      b.onclick = () => { closeSheet(); goTo(ch.id, i) }
+      grid.append(b)
+    }
+  }
+}
+function fillSurahList() {
+  const q = surahSearch.value.trim().toLowerCase().replace(/[-'`ʿʾ’\s]/g, '')
+  const items = chapters.filter((c) => !q || String(c.id) === q || String(c.id).startsWith(q) && /^\d+$/.test(q)
+    || c.name.toLowerCase().replace(/[-'`ʿʾ’\s]/g, '').includes(q) || c.translated.toLowerCase().replace(/\s/g, '').includes(q) || c.nameArabic.includes(surahSearch.value.trim()))
+  surahList.innerHTML = ''
+  for (const c of items) {
+    const li = document.createElement('li')
+    const b = document.createElement('button')
+    b.className = 'row' + (c.id === surahNow ? ' here' : '')
+    b.innerHTML = `<span class="badge"></span><span class="row-main"><b></b><small></small></span><span class="ar-name" lang="ar" dir="rtl"></span>`
+    b.querySelector('.badge')!.textContent = String(c.id)
+    b.querySelector('b')!.textContent = c.name
+    b.querySelector('small')!.textContent = `${c.translated} · ${c.verses} ayahs`
+    b.querySelector('.ar-name')!.textContent = c.nameArabic
+    b.onclick = () => pickLevel(c.id)
+    li.append(b)
+    surahList.append(li)
+  }
+}
+surahSearch.oninput = fillSurahList
+$('#pickBack').onclick = () => pickLevel(null)
+whereBtn.onclick = () => {
+  if (mode !== 'idle') { setStatus('Stop first to choose another passage.'); return }
+  surahSearch.value = ''
+  fillSurahList()
+  pickLevel(null)
+  showSheet($('#pickSheet'))
+  surahList.querySelector('.here')?.scrollIntoView({ block: 'center' })
+}
+
+function updateWhere() {
+  const ch = chapters.find((c) => c.id === surahNow)
+  const n = place ? ayahs[place.a]?.number : fromAyah
+  $('#whereName').textContent = ch ? `${ch.id}. ${ch.name}` : `Surah ${surahNow}`
+  $('#whereSub').textContent = `Ayah ${n ?? 1}${ch ? ` of ${ch.verses}` : ''} · ${prefs.source === 'find' ? 'Find my place' : 'Pick a passage'}`
+}
+
+// install as an app (Chrome, Edge, Android offer a prompt; Safari uses Share > Add to Home Screen)
+let installEvt: any = null
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('#installBtn').hidden = false })
+$('#installBtn').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); installEvt = null; $('#installBtn').hidden = true }
+if (matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone) $('#installHint').textContent = 'Quran Prompter is installed on this device.'
 
 // ---------- the text ----------
 let chapters: Chapter[] = []
@@ -148,20 +324,20 @@ let tlEls: HTMLElement[] = []
 let loadToken = 0
 let translationsFor = '' // "<surah>:<from>:<id>" the .tl lines hold
 
-const currentSurah = () => Number(surahSel.value) || 1
+const currentSurah = () => surahNow
 
-async function showText() {
+async function showText(): Promise<boolean> {
   const surah = currentSurah()
   const ch = chapters.find((c) => c.id === surah)
   const total = ch?.verses ?? 7
-  ayahInput.max = String(total)
-  const from = Math.min(Math.max(1, Number(ayahInput.value) || 1), total)
-  ayahInput.value = String(from)
+  const from = Math.min(Math.max(1, fromAyah || 1), total)
+  fromAyah = from
   const token = ++loadToken
+  updateWhere()
   page.innerHTML = '<p class="loading" dir="ltr">Loading text…</p>'
   try {
     const list = await loadAyahs(surah, from, total)
-    if (token !== loadToken) return
+    if (token !== loadToken) return false
     ayahs = list
     render(ch)
     units = null
@@ -170,8 +346,11 @@ async function showText() {
     saveLast({ surah, ayah: from })
     void fillTranslations()
     window.scrollTo({ top: 0 })
+    updateWhere()
+    return true
   } catch (e) {
     page.innerHTML = `<p class="loading" dir="ltr">${(e as Error).message}. Check your connection and try again.</p>`
+    return false
   }
 }
 
@@ -277,7 +456,7 @@ function mark(a: number, w: number) {
   ayahEls[a].classList.toggle('whole', whole)
   cur = f; curAyah = a; curWhole = whole
   place = { a, w: word }
-  if (a !== lastSavedAyah) { lastSavedAyah = a; saveLast({ surah: currentSurah(), ayah: ayahs[a].number }) }
+  if (a !== lastSavedAyah) { lastSavedAyah = a; saveLast({ surah: currentSurah(), ayah: ayahs[a].number }); updateWhere() }
   centerOn(flat[f])
 }
 
@@ -337,19 +516,37 @@ function setMode(m: Mode) {
   document.body.classList.toggle('active', m !== 'idle')
   live.dataset.mode = m
   live.querySelector('span')!.textContent = m === 'recite' ? 'Listening' : m === 'play' ? 'Playing' : ''
-  startBtn.textContent = m === 'recite' ? 'Stop' : 'Recite'
+  startBtn.innerHTML = m === 'recite' ? `${ICON.stop}<span>Stop</span>` : `${ICON.mic}<span>Recite</span>`
+  startBtn.setAttribute('aria-label', m === 'recite' ? 'Stop reciting' : 'Recite')
   startBtn.classList.toggle('on', m === 'recite')
-  playBtn.textContent = m === 'play' ? '❚❚ Stop' : '▶ Listen'
+  playBtn.innerHTML = m === 'play' ? `${ICON.pause}<span>Stop</span>` : `${ICON.listen}<span>Listen</span>`
+  playBtn.setAttribute('aria-label', m === 'play' ? 'Stop the reciter' : 'Listen to a reciter')
   playBtn.classList.toggle('on', m === 'play')
-  surahSel.disabled = ayahInput.disabled = m !== 'idle'
+  whereBtn.classList.toggle('locked', m !== 'idle')
+  for (const b of [$('#srcPick'), $('#srcFind')]) (b as HTMLButtonElement).disabled = m !== 'idle'
   if (m === 'idle') { clearTimeout(hideTimer); document.body.classList.remove('chrome-hidden'); void keepAwake(false) }
-  else { $('#settings').hidden = true; $('#settingsBtn').setAttribute('aria-expanded', 'false'); scheduleHide(); void keepAwake(true) }
+  else { closeSheet(); scheduleHide(); void keepAwake(true) }
 }
 
-page.addEventListener('click', () => {
-  if (mode === 'idle') return
+page.addEventListener('click', (e) => {
+  if (mode === 'idle') {
+    // tap a word to start from it
+    const w = (e.target as HTMLElement).closest('.w') as HTMLElement | null
+    const f = w ? flat.indexOf(w) : -1
+    if (f < 0) return
+    let a = 0
+    while (a + 1 < flatStart.length && flatStart[a + 1] <= f) a++
+    mark(a, f - flatStart[a])
+    setStatus(`Ready from ayah ${ayahs[a].number}, word ${f - flatStart[a] + 1}. Tap Recite, or Listen.`)
+    return
+  }
   if (document.body.classList.contains('chrome-hidden')) showChrome()
   else { clearTimeout(hideTimer); document.body.classList.add('chrome-hidden') }
+})
+// a tap anywhere outside the text (the empty margins, the header, the bar) brings the controls back too
+document.addEventListener('pointerdown', (e) => {
+  if (mode === 'idle' || !document.body.classList.contains('chrome-hidden')) return
+  if (!(e.target as HTMLElement).closest('#page')) showChrome(5000)
 })
 for (const el of [$('#top'), $('#dock')]) el.addEventListener('pointerdown', () => { if (mode !== 'idle') showChrome(5000) })
 document.addEventListener('visibilitychange', () => {
@@ -375,7 +572,7 @@ function friendly(e: any): string {
 
 async function prepareModel(): Promise<Model> {
   if (!KEY) throw new Error('This build has no Quran Lab key.')
-  client = await TajweedClient.create({ key: KEY, appVersion: '1.1.0' })
+  client = await TajweedClient.create({ key: KEY, appVersion: '1.2.0' })
   progress.hidden = false
   const bar = progress.firstElementChild as HTMLElement
   await client.prefetch({
@@ -595,6 +792,7 @@ function setSource(src: 'pick' | 'find') {
   $('#srcPick').setAttribute('aria-checked', String(src === 'pick'))
   $('#srcFind').setAttribute('aria-checked', String(src === 'find'))
   document.body.classList.toggle('find', src === 'find')
+  updateWhere()
   if (mode === 'idle') {
     setStatus(src === 'find'
       ? 'Find my place: tap Recite and start anywhere in the Quran. The page finds you.'
@@ -635,8 +833,8 @@ async function jump() {
       const p = pending
       pending = null
       if (p.surah !== currentSurah() || !ayahs.some((a) => a.number === p.ayah)) {
-        surahSel.value = String(p.surah)
-        ayahInput.value = '1'
+        surahNow = p.surah
+        fromAyah = 1
         await showText()
         const ch = chapters.find((c) => c.id === p.surah)
         setStatus(`Found you in ${ch ? ch.name : `surah ${p.surah}`}, ayah ${p.ayah}.`)
@@ -686,26 +884,76 @@ startBtn.onclick = () => {
   else void startRecite()
 }
 playBtn.onclick = () => { void startPlay() }
-surahSel.onchange = () => { ayahInput.value = '1'; $('#resume').hidden = true; void showText() }
-ayahInput.onchange = () => { $('#resume').hidden = true; void showText() }
+prevBtn.onclick = () => { void stepAyah(-1) }
+nextBtn.onclick = () => { void stepAyah(1) }
+document.addEventListener('keydown', (e) => {
+  if (openSheet || e.ctrlKey || e.metaKey || e.altKey) return
+  const t = e.target as HTMLElement
+  if (t.closest('input, select, textarea, button')) return
+  const k = e.key.toLowerCase()
+  if (k === 'n' || k === 'j') { e.preventDefault(); void stepAyah(1) }
+  else if (k === 'p' || k === 'k') { e.preventDefault(); void stepAyah(-1) }
+  else if (k === ' ') { e.preventDefault(); startBtn.click() }
+  else if (k === 'l') { e.preventDefault(); playBtn.click() }
+})
+
+// ---------- moving the place: a chosen passage, or one ayah back or forward ----------
+let navBusy = false
+
+/** Open surah `surah` with ayah `ayah` as the place (the page starts a few ayahs earlier when `context`). */
+async function goTo(surah: number, ayah: number, context = 0) {
+  if (navBusy) return
+  navBusy = true
+  try {
+    if (mode !== 'idle') { if (mode === 'play') stopPlay(); else await stopRecite() }
+    $('#resume').hidden = true
+    surahNow = surah
+    fromAyah = Math.max(1, ayah - context)
+    if (!(await showText())) return
+    const ai = ayahs.findIndex((a) => a.number === ayah)
+    if (ai >= 0) { mark(ai, 0); centerOn(flat[cur], true) }
+    if (mode === 'idle') setStatus(prefs.source === 'find' ? 'Tap Recite and start anywhere.' : `Ready from ayah ${ayah}. Tap Recite, or Listen.`)
+  } finally { navBusy = false }
+}
+
+async function stepAyah(d: 1 | -1) {
+  if (!ayahs.length || navBusy) return
+  const base = place ? place.a : -1
+  const i = base + d
+  if (i >= 0 && i < ayahs.length) {
+    if (mode === 'play') { void playAyah(i).catch((e) => { setStatus(friendly(e)); stopPlay() }); return }
+    mark(i, 0)
+    centerOn(flat[cur], true)
+    // a take already open goes on from the new place
+    if (mode === 'recite' && prefs.source === 'pick' && follower && units) follower.pos = unitBeforePlace(units)
+    if (mode === 'idle') setStatus(`Ready from ayah ${ayahs[i].number}. Tap Recite, or Listen.`)
+    return
+  }
+  const ch = chapters.find((c) => c.id === surahNow)
+  if (i < 0) {
+    const first = ayahs[0].number
+    if (first > 1) return goTo(surahNow, first - 1, 9)
+    if (surahNow > 1) { const pc = chapters.find((c) => c.id === surahNow - 1); return goTo(surahNow - 1, pc?.verses ?? 1, 9) }
+    setStatus('This is the first ayah of the Quran.')
+  } else {
+    if (ch && surahNow < 114) return goTo(surahNow + 1, 1)
+    setStatus('This is the last ayah of the Quran.')
+  }
+}
 
 // ---------- boot ----------
 async function boot() {
   const last = readLast()
   try {
     chapters = await loadChapters()
-    surahSel.innerHTML = chapters.map((c) => `<option value="${c.id}">${c.id}. ${c.name} — ${c.translated}</option>`).join('')
-    surahSel.disabled = false
+    whereBtn.disabled = false
     if (last && !(last.surah === 1 && last.ayah === 1)) {
       const ch = chapters.find((c) => c.id === last.surah)
       if (ch) {
         $('#resumeWhere').textContent = `${ch.name}, ayah ${last.ayah}`
         $('#resume').hidden = false
         $('#resumeBtn').onclick = () => {
-          $('#resume').hidden = true
-          surahSel.value = String(last.surah)
-          ayahInput.value = String(last.ayah)
-          void showText()
+          void goTo(last.surah, last.ayah)
         }
         $('#resumeX').onclick = () => { $('#resume').hidden = true }
       }
@@ -725,7 +973,7 @@ async function boot() {
   // start the model download early, before the first tap
   modelReady = prepareModel()
   modelReady
-    .then(() => { if (mode === 'idle') setStatus('Ready. Tap Recite and read aloud, or ▶ Listen to a reciter.') })
+    .then(() => { if (mode === 'idle') setStatus('Ready. Tap Recite and read aloud, or Listen to a reciter.') })
     .catch((e) => { modelReady = null; setStatus(friendly(e)) })
   startBtn.disabled = false
 }
@@ -751,6 +999,11 @@ async function sampleRun() {
     out.dataset.done = 'error'
     try { out.textContent += '\n' + JSON.stringify(await client?.diagnose(), null, 2) } catch {}
   }
+}
+
+// app shell for the home-screen app (production only; it never touches models, audio or Quran.com)
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {}) })
 }
 
 void boot().then(async () => {

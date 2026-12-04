@@ -6,6 +6,7 @@ Quran Prompter follows the reader's place only. It shows no mistakes, scores or 
 - **Find my place** (Tilawa, `@tilawa/core`, src/findplace.ts, loaded lazily): only Tilawa's `position` events are read. Its `checker` (mistake) events are deliberately not shown: the Quran Lab rule below forbids another model judging the recitation in this project.
 - Never run both engines on one take, and never pass one engine's output to the other.
 - Listen (reciter playback) never runs while a microphone take is open.
+- Phone-app shell: bottom control bar (Listen, Previous/Next ayah, Recite/Stop, Settings), surah/ayah picker and settings as bottom sheets, PWA manifest. The service worker (public/sw.js) caches only this site's page and its /assets/ scripts, styles and images; never models, .wasm, audio or Quran.com data.
 
 <!-- quranlab-sdk:begin -->
 ## Quran Lab SDK
