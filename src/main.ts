@@ -1,13 +1,16 @@
 import './style.css'
 import { TajweedClient } from '@quran-lab/tajweedformer'
 import {
-  loadChapters, loadAyahs, loadReciters, loadSurahAudio, loadTranslations, TRANSLATIONS,
-  type Ayah, type Chapter, type AyahAudio,
+  loadChapters, loadReciters, loadSurahAudio, loadPage, pageOfAyah, loadPageTranslations, TRANSLATIONS,
+  type Chapter, type AyahAudio, type PWord,
 } from './quran.ts'
+import {
+  buildPage, justify, loadPageFont, loadCommonFonts, bismillahFrom, PAGE_W, PAGE_H, type BuiltPage,
+} from './mushaf.ts'
 import { Follower, type Unit } from './follow.ts'
 
 // The SDK hears the recitation and reports what it heard. Quran Prompter only uses that to follow
-// the reader's place on the page: it shows no mistakes, scores or verdicts. Memorization mode reveals
+// the reader's place on the mushaf page: it shows no mistakes, scores or verdicts. Memorization mode reveals
 // words by that same place only. The reciter playback ("Listen") lights words by Quran.com's own audio
 // timings and never runs while the microphone is listening.
 
@@ -15,12 +18,14 @@ type Client = Awaited<ReturnType<typeof TajweedClient.create>>
 type Model = Awaited<ReturnType<Client['model']>>
 type Session = Awaited<ReturnType<Model['listen']>>
 
+const APP_VERSION = '1.3.0'
 const KEY = import.meta.env.VITE_QURANLAB_KEY as string | undefined
 const params = new URLSearchParams(location.search)
 const SAMPLE_MODE = import.meta.env.DEV && params.has('quranlab-sample')
 // development only: ?quranlab-sample=follow feeds the model's first sample clip through the follow screen instead of the microphone
 const SAMPLE_FOLLOW = SAMPLE_MODE && params.get('quranlab-sample') === 'follow'
 const SILENCE_MS = 2500 // a take ends after this much quiet following speech; the app then listens again
+const LAST_PAGE = 604
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!
@@ -32,7 +37,6 @@ const store = {
   set(k: string, v: number | boolean | string) { localStorage.setItem(k, typeof v === 'boolean' ? (v ? '1' : '0') : String(v)) },
 }
 const prefs = {
-  size: store.num('qp.size', innerWidth < 520 ? 40 : 52),
   translit: store.bool('qp.translit', false),
   translation: store.bool('qp.tl', false),
   translationId: store.num('qp.tlId', 20),
@@ -41,25 +45,26 @@ const prefs = {
   // 'pick': the reader picks a passage and Quran Lab follows it; 'find': Tilawa finds the place from anywhere
   source: (localStorage.getItem('qp.src') === 'find' ? 'find' : 'pick') as 'pick' | 'find',
 }
-type Last = { surah: number; ayah: number }
+type Last = { surah: number; ayah: number; page?: number }
 function readLast(): Last | null {
   try { const v = JSON.parse(localStorage.getItem('qp.last') ?? 'null'); return v && v.surah ? v : null } catch { return null }
 }
 function saveLast(l: Last) { localStorage.setItem('qp.last', JSON.stringify(l)) }
 
 // small line icons drawn for this app (24px grid, stroke = currentColor)
-const ico = (d: string) => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
+const ico = (d: string, s = 26) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
 const ICON = {
-  up: ico('<path d="M6 15l6-6 6 6"/>'),
-  down: ico('<path d="M6 9l6 6 6-6"/>'),
   mic: ico('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>'),
   stop: ico('<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>'),
   listen: ico('<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>'),
   pause: ico('<path d="M9 6v12M15 6v12"/>'),
-  menu: ico('<path d="M4 7h16M4 12h16M4 17h10"/>'),
+  gear: ico('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
   back: ico('<path d="M15 6l-6 6 6 6"/>'),
+  left: ico('<path d="M15 5l-7 7 7 7"/>', 22),
+  right: ico('<path d="M9 5l7 7-7 7"/>', 22),
   chevron: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
 }
+const NOTE = "Automatic following can be wrong and doesn't replace a qualified teacher."
 
 $('#app').innerHTML = `
 <header id="top" class="chrome top">
@@ -69,7 +74,7 @@ $('#app').innerHTML = `
       <span class="where-main"><b id="whereName">Loading…</b>${ICON.chevron}</span>
       <span id="whereSub" class="where-sub">Quran Prompter</span>
     </button>
-    <button id="settingsBtn" class="iconbtn" aria-haspopup="dialog" aria-controls="settingsSheet" aria-label="Menu and settings">${ICON.menu}</button>
+    <button id="modeChip" class="chip" aria-haspopup="dialog" aria-controls="settingsSheet"></button>
   </div>
   <div id="status" class="status" role="status" aria-live="polite"></div>
   <div id="progress" class="progress" hidden><div></div></div>
@@ -77,29 +82,28 @@ $('#app').innerHTML = `
 
 <div id="live" class="live" aria-hidden="true"><i></i><span></span></div>
 
-<section id="resume" class="resume" hidden>
-  <button id="resumeBtn" class="resume-btn"><span>Continue where you stopped</span><b id="resumeWhere"></b></button>
-  <button id="resumeX" class="iconbtn small" aria-label="Dismiss">✕</button>
-</section>
+<main id="stage" class="stage">
+  <button id="pgPrev" class="edge chrome prev" aria-label="Previous page" title="Previous page (→)">${ICON.right}</button>
+  <div id="frameWrap" class="frame-wrap"><div id="frame" class="frame" dir="rtl" lang="ar"><p class="loading" dir="ltr">Loading the mushaf…</p></div></div>
+  <button id="pgNext" class="edge chrome next" aria-label="Next page" title="Next page (←)">${ICON.left}</button>
+</main>
 
-<main id="page" class="page" dir="rtl" lang="ar"></main>
-<footer class="page-foot">
-  <p>Automatic following can be wrong and doesn't replace a qualified teacher.</p>
-</footer>
+<section id="aux" class="aux" aria-live="polite" hidden>
+  <div class="aux-key" id="auxKey"></div>
+  <p id="auxTr" class="aux-tr" dir="ltr" lang="en"></p>
+  <p id="auxTl" class="aux-tl" dir="ltr" lang="en"></p>
+</section>
+<p id="srAyah" class="sr-only" lang="ar" dir="rtl" aria-live="off"></p>
+
+<div id="firstNote" class="first-note" hidden><span>${NOTE}</span><button id="firstNoteX" class="iconbtn small" aria-label="Dismiss">✕</button></div>
+<div class="page-foot"></div>
 
 <nav id="dock" class="chrome dock" aria-label="Prompter controls">
-  <div class="modes" role="radiogroup" aria-label="How to start">
-    <button id="srcPick" role="radio" class="seg">Pick a passage</button>
-    <button id="srcFind" role="radio" class="seg">Find my place</button>
-  </div>
   <div class="controls">
-    <button id="play" class="ctl" disabled aria-label="Listen to a reciter">${ICON.listen}<span>Listen</span></button>
-    <button id="prev" class="ctl" aria-label="Previous ayah" aria-keyshortcuts="P">${ICON.up}<span>Previous</span></button>
-    <button id="start" class="ctl main" disabled aria-label="Recite">${ICON.mic}<span>Recite</span></button>
-    <button id="next" class="ctl" aria-label="Next ayah" aria-keyshortcuts="N">${ICON.down}<span>Next</span></button>
-    <button id="moreBtn" class="ctl" aria-haspopup="dialog" aria-controls="settingsSheet" aria-label="Settings">${ICON.menu}<span>Settings</span></button>
+    <button id="play" class="ctl" disabled aria-label="Listen to a reciter" aria-keyshortcuts="L">${ICON.listen}<span>Listen</span></button>
+    <button id="start" class="ctl main" disabled aria-label="Recite" aria-keyshortcuts="Space">${ICON.mic}<span>Recite</span></button>
+    <button id="moreBtn" class="ctl" aria-haspopup="dialog" aria-controls="settingsSheet" aria-label="Settings">${ICON.gear}<span>Settings</span></button>
   </div>
-  <p class="note">Automatic following can be wrong and doesn't replace a qualified teacher.</p>
 </nav>
 
 <div id="scrim" class="scrim" hidden></div>
@@ -129,80 +133,111 @@ $('#app').innerHTML = `
     <button class="done" data-close>Done</button>
   </div>
   <div class="sheet-body settings">
-    <label class="field"><span>Text size <output id="sizeOut"></output></span><input id="size" type="range" min="28" max="120" step="2"></label>
+    <div class="choice" role="radiogroup" aria-labelledby="howTitle">
+      <h3 id="howTitle">When I tap Recite</h3>
+      <label class="opt"><input type="radio" name="src" value="pick" id="srcPick"><span><b>Follow the passage I picked</b><small>Choose a surah and ayah (top of the screen), then recite.</small></span></label>
+      <label class="opt"><input type="radio" name="src" value="find" id="srcFind"><span><b>Find my place</b><small>Start anywhere in the Quran; the page finds you. Downloads once.</small></span></label>
+    </div>
     <div class="toggles">
       <label class="toggle"><span>Memorization<small>words appear as you recite</small></span><input id="memo" type="checkbox" role="switch"></label>
-      <label class="toggle"><span>English translation</span><input id="tl" type="checkbox" role="switch"></label>
-      <label class="toggle"><span>Transliteration</span><input id="translit" type="checkbox" role="switch"></label>
+      <label class="toggle"><span>English translation<small>the current ayah, under the page</small></span><input id="tl" type="checkbox" role="switch"></label>
+      <label class="toggle"><span>Transliteration<small>the current ayah, under the page</small></span><input id="translit" type="checkbox" role="switch"></label>
+      <label class="toggle" id="fsRow"><span>Full screen</span><input id="fs" type="checkbox" role="switch"></label>
     </div>
     <label class="field"><span>Translation</span><select id="tlId">${TRANSLATIONS.map((t) => `<option value="${t.id}">${t.name}</option>`).join('')}</select></label>
     <label class="field"><span>Reciter for Listen</span><select id="reciter"><option value="7">Loading…</option></select></label>
     <div class="about">
       <h3>How it works</h3>
-      <p><b>Pick a passage</b>: choose a surah and ayah, tap Recite, and the page follows you word by word. <b>Find my place</b>: tap Recite and start anywhere; the page finds you. <b>Previous / Next</b> move the starting place by one ayah; you can also tap a word to start from it.</p>
-      <p class="warn">Automatic following can be wrong and doesn't replace a qualified teacher.</p>
+      <p>Tap <b>Recite</b> and read aloud: the word you are on lights up and the page turns by itself. <b>Listen</b> plays a reciter. Turn pages by swiping, with the arrow keys, or the arrows beside the page. Tap a word to start from it.</p>
+      <p class="warn">${NOTE}</p>
       <h3>Add to your home screen</h3>
-      <p id="installHint">iPhone or iPad: tap Share, then Add to Home Screen. Android: open the browser menu and choose Install app. It then opens full screen like an app.</p>
+      <p id="installHint">iPhone or iPad: tap Share, then Add to Home Screen. Android: open the browser menu and choose Install app.</p>
       <button id="installBtn" class="pill" hidden>Install app</button>
       <h3>Credits</h3>
-      <p>Text, translation, reciters and audio timing from Quran.com. Pick a passage listens with Quran Lab's TajweedFormer, on this device. Find my place uses <a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa</a> (code MIT; models <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, trained on Tarteel's tlog, CC BY 4.0, and other open data), on this device.</p>
+      <p>Text, page layout, translation, reciters and audio timing from Quran.com. Quran fonts provided by <a href="https://quran.foundation/" target="_blank" rel="noopener">Quran Foundation</a> (King Fahd Complex QCF V2). Following a picked passage listens with Quran Lab's TajweedFormer, on this device. Find my place uses <a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa</a> (code MIT; models <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, trained on Tarteel's tlog, CC BY 4.0, and other open data), on this device.</p>
     </div>
   </div>
 </section>
 
+<div id="measure" class="measure" aria-hidden="true"></div>
 <audio id="audio" preload="auto"></audio>
 <pre id="sample" class="sample" hidden></pre>
 `
 
-const page = $('#page')
+const frame = $('#frame')
+const stage = $('#stage')
 const statusEl = $('#status')
 const startBtn = $<HTMLButtonElement>('#start')
 const playBtn = $<HTMLButtonElement>('#play')
-const prevBtn = $<HTMLButtonElement>('#prev')
-const nextBtn = $<HTMLButtonElement>('#next')
 const whereBtn = $<HTMLButtonElement>('#where')
-const sizeInput = $<HTMLInputElement>('#size')
 const translitInput = $<HTMLInputElement>('#translit')
 const tlInput = $<HTMLInputElement>('#tl')
 const tlIdSel = $<HTMLSelectElement>('#tlId')
 const memoInput = $<HTMLInputElement>('#memo')
+const fsInput = $<HTMLInputElement>('#fs')
 const reciterSel = $<HTMLSelectElement>('#reciter')
 const progress = $('#progress')
 const audio = $<HTMLAudioElement>('#audio')
 const live = $('#live')
 const dock = $('#dock')
+const top = $('#top')
+const measureBox = $('#measure')
+const firstNote = $('#firstNote')
 
 function setStatus(text: string) { statusEl.textContent = text }
 
-// the passage on screen: its surah and the ayah the page starts from
-let surahNow = 1
-let fromAyah = 1
-
-// keep the page clear of the bottom bar, whatever its height (safe area, wrapping)
-new ResizeObserver(() => {
-  document.documentElement.style.setProperty('--dock-h', `${Math.ceil(dock.getBoundingClientRect().height)}px`)
-}).observe(dock)
+// ---------- the page frame: fixed proportions, scaled as a whole ----------
+document.documentElement.style.setProperty('--page-w', `${PAGE_W}px`)
+document.documentElement.style.setProperty('--page-h', `${PAGE_H}px`)
+let topH = 70
+function fit() {
+  // keep the page clear of the bottom bar, whatever its height (safe area)
+  const dh = Math.ceil(dock.getBoundingClientRect().height)
+  document.documentElement.style.setProperty('--dock-h', `${dh}px`)
+  if (!document.body.classList.contains('active')) topH = Math.ceil(top.getBoundingClientRect().height)
+  const wide = innerWidth >= 700
+  const availW = innerWidth - (wide ? 120 : 12)
+  const note = !firstNote.hidden && getComputedStyle(firstNote).position !== 'fixed' && wide ? firstNote.offsetHeight + 8 : 0
+  const availH = innerHeight - topH - dh - note - (wide ? 26 : 14)
+  const s = Math.max(0.45, Math.min(1, availW / PAGE_W, Math.max(availH / PAGE_H, wide ? 0.6 : 0.75 * (availW / PAGE_W))))
+  document.documentElement.style.setProperty('--s', s.toFixed(4))
+}
+new ResizeObserver(fit).observe(dock)
+window.addEventListener('resize', fit)
 
 // ---------- settings ----------
-sizeInput.value = String(prefs.size)
 translitInput.checked = prefs.translit
 tlInput.checked = prefs.translation
 tlIdSel.value = String(prefs.translationId)
 memoInput.checked = prefs.memorize
 const applyPrefs = () => {
-  document.documentElement.style.setProperty('--quran-size', `${prefs.size}px`)
-  $('#sizeOut').textContent = `${prefs.size}px`
-  page.classList.toggle('no-translit', !prefs.translit)
-  page.classList.toggle('no-tl', !prefs.translation)
-  page.classList.toggle('memo', prefs.memorize)
+  frame.classList.toggle('memo', prefs.memorize)
+  $('#aux').hidden = !(prefs.translation || prefs.translit)
+  $('#auxTr').hidden = !prefs.translation
+  $('#auxTl').hidden = !prefs.translit
 }
 applyPrefs()
-sizeInput.oninput = () => { prefs.size = Number(sizeInput.value); store.set('qp.size', prefs.size); applyPrefs(); recenter() }
-translitInput.onchange = () => { prefs.translit = translitInput.checked; store.set('qp.translit', prefs.translit); applyPrefs() }
-memoInput.onchange = () => { prefs.memorize = memoInput.checked; store.set('qp.memo', prefs.memorize); applyPrefs() }
-tlInput.onchange = () => { prefs.translation = tlInput.checked; store.set('qp.tl', prefs.translation); applyPrefs(); void fillTranslations() }
-tlIdSel.onchange = () => { prefs.translationId = Number(tlIdSel.value); store.set('qp.tlId', prefs.translationId); void fillTranslations(true) }
+translitInput.onchange = () => { prefs.translit = translitInput.checked; store.set('qp.translit', prefs.translit); applyPrefs(); void updateAux() }
+memoInput.onchange = () => { prefs.memorize = memoInput.checked; store.set('qp.memo', prefs.memorize); applyPrefs(); void updateAux() }
+tlInput.onchange = () => { prefs.translation = tlInput.checked; store.set('qp.tl', prefs.translation); applyPrefs(); void updateAux() }
+tlIdSel.onchange = () => { prefs.translationId = Number(tlIdSel.value); store.set('qp.tlId', prefs.translationId); void updateAux() }
 reciterSel.onchange = () => { prefs.reciter = Number(reciterSel.value); store.set('qp.reciter', prefs.reciter) }
+
+// full screen is the reader's choice, never requested on its own
+const fsSupported = typeof (document.documentElement as any).requestFullscreen === 'function' && !!document.fullscreenEnabled
+$('#fsRow').hidden = !fsSupported
+fsInput.onchange = async () => {
+  try {
+    if (fsInput.checked && !document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' })
+    else if (!fsInput.checked && document.fullscreenElement) await document.exitFullscreen()
+  } catch { /* refused: the switch shows the real state */ }
+  fsInput.checked = !!document.fullscreenElement
+}
+document.addEventListener('fullscreenchange', () => { fsInput.checked = !!document.fullscreenElement; fit() })
+
+// the one-line note, once, until dismissed
+firstNote.hidden = store.bool('qp.noteSeen', false)
+$('#firstNoteX').onclick = () => { firstNote.hidden = true; store.set('qp.noteSeen', true); fit() }
 
 // ---------- bottom sheets ----------
 const scrim = $('#scrim')
@@ -246,8 +281,8 @@ document.querySelectorAll<HTMLElement>('.sheet').forEach((sh) => {
     h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end)
   }
 })
-$('#settingsBtn').onclick = () => showSheet($('#settingsSheet'))
 $('#moreBtn').onclick = () => showSheet($('#settingsSheet'))
+$('#modeChip').onclick = () => showSheet($('#settingsSheet'))
 
 // the surah and ayah picker: surahs, then the ayahs of the one tapped
 const surahList = $('#surahList')
@@ -256,17 +291,18 @@ function pickLevel(surah: number | null) {
   $('#pickSurahs').hidden = surah !== null
   $('#pickAyahs').hidden = surah === null
   $('#pickBack').hidden = surah === null
-  const ch = surah === null ? null : chapters.find((c) => c.id === surah)
+  const ch = surah === null ? null : chapterById.get(surah)
   $('#pickTitle').textContent = ch ? `${ch.id}. ${ch.name}` : 'Choose a surah'
   if (ch) {
     const grid = $('#ayahGrid')
     grid.innerHTML = ''
+    const here = place ? ayahs[place.a] : null
     for (let i = 1; i <= ch.verses; i++) {
       const b = document.createElement('button')
       b.className = 'num-btn'
       b.textContent = String(i)
-      if (ch.id === surahNow && place && ayahs[place.a]?.number === i) b.classList.add('here')
-      b.onclick = () => { closeSheet(); goTo(ch.id, i) }
+      if (here && here.surah === ch.id && here.number === i) b.classList.add('here')
+      b.onclick = () => { closeSheet(); void goTo(ch.id, i) }
       grid.append(b)
     }
   }
@@ -276,14 +312,15 @@ function fillSurahList() {
   const items = chapters.filter((c) => !q || String(c.id) === q || String(c.id).startsWith(q) && /^\d+$/.test(q)
     || c.name.toLowerCase().replace(/[-'`ʿʾ’\s]/g, '').includes(q) || c.translated.toLowerCase().replace(/\s/g, '').includes(q) || c.nameArabic.includes(surahSearch.value.trim()))
   surahList.innerHTML = ''
+  const cur = currentSurah()
   for (const c of items) {
     const li = document.createElement('li')
     const b = document.createElement('button')
-    b.className = 'row' + (c.id === surahNow ? ' here' : '')
+    b.className = 'row-btn' + (c.id === cur ? ' here' : '')
     b.innerHTML = `<span class="badge"></span><span class="row-main"><b></b><small></small></span><span class="ar-name" lang="ar" dir="rtl"></span>`
     b.querySelector('.badge')!.textContent = String(c.id)
     b.querySelector('b')!.textContent = c.name
-    b.querySelector('small')!.textContent = `${c.translated} · ${c.verses} ayahs`
+    b.querySelector('small')!.textContent = `${c.translated} · ${c.verses} ayahs · page ${c.pages[0]}`
     b.querySelector('.ar-name')!.textContent = c.nameArabic
     b.onclick = () => pickLevel(c.id)
     li.append(b)
@@ -301,11 +338,17 @@ whereBtn.onclick = () => {
   surahList.querySelector('.here')?.scrollIntoView({ block: 'center' })
 }
 
+function currentSurah(): number {
+  if (place && ayahs[place.a]) return ayahs[place.a].surah
+  const first = flatPage.indexOf(shownPage)
+  return first >= 0 ? ayahs[ayahOfFlat(first)].surah : 1
+}
+
 function updateWhere() {
-  const ch = chapters.find((c) => c.id === surahNow)
-  const n = place ? ayahs[place.a]?.number : fromAyah
-  $('#whereName').textContent = ch ? `${ch.id}. ${ch.name}` : `Surah ${surahNow}`
-  $('#whereSub').textContent = `Ayah ${n ?? 1}${ch ? ` of ${ch.verses}` : ''} · ${prefs.source === 'find' ? 'Find my place' : 'Pick a passage'}`
+  const ch = chapterById.get(currentSurah())
+  const a = place ? ayahs[place.a] : null
+  $('#whereName').textContent = ch ? `${ch.id}. ${ch.name}` : 'Quran Prompter'
+  $('#whereSub').textContent = `${a ? `Ayah ${a.number} · ` : ''}Page ${shownPage || 1}`
 }
 
 // install as an app (Chrome, Edge, Android offer a prompt; Safari uses Share > Add to Home Screen)
@@ -314,176 +357,279 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); inst
 $('#installBtn').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); installEvt = null; $('#installBtn').hidden = true }
 if (matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone) $('#installHint').textContent = 'Quran Prompter is installed on this device.'
 
-// ---------- the text ----------
+// ---------- the run: consecutive mushaf pages loaded for following ----------
+interface RAyah {
+  key: string
+  surah: number
+  number: number
+  words: HTMLElement[] // recited words, in order
+  translit: (string | null)[]
+  uthmani: string
+  page: number
+  complete: boolean // its ayah-end marker is loaded
+}
 let chapters: Chapter[] = []
-let ayahs: Ayah[] = []
-let flat: HTMLElement[] = [] // every word on the page, in reading order
+const chapterById = new Map<number, Chapter>()
+let ayahs: RAyah[] = []
+let flat: HTMLElement[] = [] // every recited word of the run, in reading order
 let flatStart: number[] = [] // index in flat of each ayah's first word
-let ayahEls: HTMLElement[] = []
-let tlEls: HTMLElement[] = []
-let loadToken = 0
-let translationsFor = '' // "<surah>:<from>:<id>" the .tl lines hold
+let flatPage: number[] = [] // the page of each word in flat
+const pageEls = new Map<number, BuiltPage>()
+const run = { start: 0, end: 0, version: 0 }
+let shownPage = 0
+let bismillah: PWord[] | null = null
+let extending: Promise<void> | null = null
 
-const currentSurah = () => surahNow
-
-async function showText(): Promise<boolean> {
-  const surah = currentSurah()
-  const ch = chapters.find((c) => c.id === surah)
-  const total = ch?.verses ?? 7
-  const from = Math.min(Math.max(1, fromAyah || 1), total)
-  fromAyah = from
-  const token = ++loadToken
-  updateWhere()
-  page.innerHTML = '<p class="loading" dir="ltr">Loading text…</p>'
-  try {
-    const list = await loadAyahs(surah, from, total)
-    if (token !== loadToken) return false
-    ayahs = list
-    render(ch)
-    units = null
-    audioMap = null
-    translationsFor = ''
-    saveLast({ surah, ayah: from })
-    void fillTranslations()
-    window.scrollTo({ top: 0 })
-    updateWhere()
-    return true
-  } catch (e) {
-    page.innerHTML = `<p class="loading" dir="ltr">${(e as Error).message}. Check your connection and try again.</p>`
-    return false
-  }
+function ayahOfFlat(f: number): number {
+  let lo = 0, hi = flatStart.length - 1
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (flatStart[mid] <= f) lo = mid; else hi = mid - 1 }
+  return lo
 }
 
-function render(ch?: Chapter) {
-  page.innerHTML = ''
-  flat = []; flatStart = []; ayahEls = []; tlEls = []
-  clearMarks()
-  if (ch) {
-    const h = document.createElement('header')
-    h.className = 'surah-title'
-    h.innerHTML = `<span class="ar-name"></span><span class="en-name" dir="ltr" lang="en"></span>`
-    h.querySelector('.ar-name')!.textContent = ch.nameArabic
-    h.querySelector('.en-name')!.textContent = `${ch.name} · ${ch.translated}`
-    page.append(h)
+async function preparePage(n: number): Promise<BuiltPage> {
+  const [data, fontOk] = await Promise.all([loadPage(n), loadPageFont(n)])
+  let bOk = false
+  if (data.words.length && needsBismillah(data)) {
+    if (!bismillah) bismillah = bismillahFrom(await loadPage(1))
+    bOk = await loadPageFont(1)
   }
-  ayahs.forEach((a) => {
-    const el = document.createElement('div')
-    el.className = 'ayah'
-    const line = document.createElement('p')
-    line.className = 'line'
-    flatStart.push(flat.length)
-    a.words.forEach((w) => {
-      const span = document.createElement('span')
-      span.className = 'w'
-      const ar = document.createElement('span')
-      ar.className = 'ar'
-      ar.textContent = w.text
-      span.append(ar)
-      if (w.translit) {
-        const tr = document.createElement('span')
-        tr.className = 'tr'
-        tr.dir = 'ltr'
-        tr.lang = 'en'
-        tr.textContent = w.translit
-        span.append(tr)
+  const built = buildPage(data, chapterById, bismillah, fontOk, bOk)
+  if (!fontOk) console.warn(`The mushaf font for page ${n} did not load; showing plain text.`)
+  return built
+}
+function needsBismillah(d: { num: number; words: PWord[] }) {
+  // a surah (other than 1 and 9) starts on this page, or right at the top of it
+  return d.words.some((w) => w.ayah === 1 && w.type === 'word' && w.surah !== 1 && w.surah !== 9) || d.num === 2
+}
+
+/** Append built pages to the run, in page order. */
+function addToRun(pages: BuiltPage[]) {
+  for (const bp of pages) {
+    pageEls.set(bp.num, bp)
+    measureBox.append(bp.el)
+    justify(bp.el)
+    for (const { w, el } of bp.words) {
+      let a = ayahs[ayahs.length - 1]
+      if (!a || a.key !== w.key) {
+        a = { key: w.key, surah: w.surah, number: w.ayah, words: [], translit: [], uthmani: '', page: bp.num, complete: false }
+        ayahs.push(a)
+        flatStart.push(flat.length)
       }
-      line.append(span, ' ')
-      flat.push(span)
-    })
-    const num = document.createElement('span')
-    num.className = 'num'
-    num.dir = 'ltr'
-    num.textContent = String(a.number)
-    num.setAttribute('aria-label', `Ayah ${a.number}`)
-    line.append(num)
-    const tl = document.createElement('p')
-    tl.className = 'tl'
-    tl.dir = 'ltr'
-    tl.lang = 'en'
-    el.append(line, tl)
-    page.append(el)
-    ayahEls.push(el)
-    tlEls.push(tl)
-  })
-}
-
-async function fillTranslations(force = false) {
-  if (!prefs.translation || !ayahs.length) return
-  const surah = currentSurah()
-  const from = ayahs[0].number
-  const want = `${surah}:${from}:${prefs.translationId}`
-  if (!force && translationsFor === want) return
-  const token = loadToken
-  try {
-    const map = await loadTranslations(surah, from, ayahs[ayahs.length - 1].number, prefs.translationId)
-    if (token !== loadToken) return
-    ayahs.forEach((a, i) => { tlEls[i].textContent = map.get(a.key) ?? '' })
-    translationsFor = want
-  } catch (e) {
-    setStatus(`${(e as Error).message}. The translation will show when the connection is back.`)
+      if (w.type === 'end') { a.complete = true; el.dataset.a = String(ayahs.length - 1); continue }
+      el.dataset.f = String(flat.length)
+      a.words.push(el)
+      a.translit.push(w.translit)
+      a.uthmani += (a.uthmani ? ' ' : '') + w.uthmani
+      flat.push(el)
+      flatPage.push(bp.num)
+    }
+    bp.el.remove()
   }
 }
 
-// ---------- the place: lighting words, keeping the line centred ----------
+/** Start a new run at `page` (one page before it too, so turning back once stays in the run). */
+async function resetRun(page: number) {
+  const version = ++run.version
+  const start = Math.max(1, page - 1)
+  const end = Math.min(LAST_PAGE, page + 2)
+  const nums = Array.from({ length: end - start + 1 }, (_, i) => start + i)
+  const built = await Promise.all(nums.map(preparePage))
+  if (version !== run.version) return false
+  clearMarks()
+  ayahs = []; flat = []; flatStart = []; flatPage = []
+  pageEls.clear()
+  addToRun(built)
+  run.start = start; run.end = end
+  units = null; unitsFor = -1; unitsUpTo = 0
+  audioRun = -1
+  // a Quran Lab take that was following the old pages ends; the recite loop starts a new one on these
+  if (session && mode === 'recite' && prefs.source === 'pick') void session.finish().catch(() => {})
+  return true
+}
+
+/** Load the next page onto the end of the run (and its units, when a take is following). */
+function extendRun(): Promise<void> {
+  if (extending) return extending
+  if (run.end >= LAST_PAGE) return Promise.resolve()
+  const version = run.version
+  extending = (async () => {
+    try {
+      const bp = await preparePage(run.end + 1)
+      if (version !== run.version || bp.num !== run.end + 1) return
+      addToRun([bp])
+      run.end = bp.num
+      void topUpUnits()
+    } catch (e) {
+      console.warn('Could not load the next page', e)
+    } finally { extending = null }
+  })()
+  return extending
+}
+
+/** Keep two pages loaded after the one on screen. */
+function keepAhead() {
+  if (run.end < LAST_PAGE && shownPage >= run.end - 1) void extendRun().then(() => { if (shownPage >= run.end - 1) keepAhead() })
+}
+
+let pageAnim = 0
+function showPage(n: number, dir = 0) {
+  const bp = pageEls.get(n)
+  if (!bp) return
+  if (shownPage === n && frame.firstElementChild === bp.el) return
+  frame.innerHTML = ''
+  frame.append(bp.el)
+  justify(bp.el)
+  if (dir && !reducedMotion) {
+    bp.el.classList.remove('in-next', 'in-prev')
+    void bp.el.offsetWidth
+    bp.el.classList.add(dir > 0 ? 'in-next' : 'in-prev')
+    clearTimeout(pageAnim)
+    pageAnim = window.setTimeout(() => bp.el.classList.remove('in-next', 'in-prev'), 400)
+  }
+  shownPage = n
+  ;($('#pgPrev') as HTMLButtonElement).disabled = n <= 1
+  ;($('#pgNext') as HTMLButtonElement).disabled = n >= LAST_PAGE
+  updateWhere()
+  keepAhead()
+  // the next page's font, ahead of time
+  if (n < LAST_PAGE) { void loadPageFont(n + 1); void loadPage(n + 1).catch(() => {}) }
+}
+
+/** Open the page of surah:ayah with that ayah (word `word`) as the place. */
+async function openAt(surah: number, ayah: number, word = 0): Promise<boolean> {
+  let page: number
+  const known = ayahs.findIndex((a) => a.surah === surah && a.number === ayah)
+  if (known >= 0) page = ayahs[known].page
+  else {
+    const ch = chapterById.get(surah)
+    page = ayah === 1 && ch ? ch.pages[0] : await pageOfAyah(surah, ayah)
+  }
+  if (!pageEls.has(page)) { if (!(await resetRun(page))) return false }
+  const ai = ayahs.findIndex((a) => a.surah === surah && a.number === ayah)
+  showPage(page)
+  if (ai >= 0) mark(ai, word)
+  return true
+}
+
+// ---------- the place: lighting words, turning the page with the reader ----------
 let cur = -1 // flat index of the current word, -1 when none
-let curAyah = -1
-let curWhole = false
+let wholeAyah = -1
 let place: { a: number; w: number } | null = null
-let lastSavedAyah = -1
+let lastSavedAyah = ''
 
 function clearMarks() {
-  page.querySelectorAll('.now,.done,.past,.current,.whole').forEach((e) => e.classList.remove('now', 'done', 'past', 'current', 'whole'))
-  cur = -1; curAyah = -1; curWhole = false; place = null
+  frame.querySelectorAll('.now,.done,.hl').forEach((e) => e.classList.remove('now', 'done', 'hl'))
+  for (const bp of pageEls.values()) bp.el.querySelectorAll('.now,.done,.hl').forEach((e) => e.classList.remove('now', 'done', 'hl'))
+  cur = -1; wholeAyah = -1; place = null
 }
 
 /** Light word w of ayah a (w < 0: the whole ayah, when the audio has no word timings). Position only. */
 function mark(a: number, w: number) {
-  if (a < 0 || a >= ayahs.length) return
+  if (a < 0 || a >= ayahs.length || !ayahs[a].words.length) return
   const whole = w < 0
   const word = Math.max(0, Math.min(ayahs[a].words.length - 1, w))
-  const f = flatStart[a] + (whole ? 0 : word)
-  if (f === cur && whole === curWhole) return
+  const f = flatStart[a] + word
+  if (f === cur && (whole ? wholeAyah === a : wholeAyah < 0)) return
   const lo = Math.min(cur < 0 ? 0 : cur, f)
   const hi = Math.max(cur, f)
   for (let i = lo; i <= hi && i < flat.length; i++) flat[i].classList.toggle('done', i < f)
   if (cur >= 0) flat[cur]?.classList.remove('now')
-  if (!whole) flat[f].classList.add('now')
-  const alo = Math.min(curAyah < 0 ? 0 : curAyah, a)
-  const ahi = Math.max(curAyah, a)
-  for (let i = alo; i <= ahi; i++) ayahEls[i].classList.toggle('past', i < a)
-  if (curAyah >= 0 && curAyah !== a) ayahEls[curAyah].classList.remove('current', 'whole')
-  ayahEls[a].classList.add('current')
-  ayahEls[a].classList.toggle('whole', whole)
-  cur = f; curAyah = a; curWhole = whole
+  if (wholeAyah >= 0 && (wholeAyah !== a || !whole)) { ayahs[wholeAyah]?.words.forEach((e) => e.classList.remove('hl')); wholeAyah = -1 }
+  if (whole) { ayahs[a].words.forEach((e) => e.classList.add('hl')); wholeAyah = a }
+  else flat[f].classList.add('now')
+  cur = f
   place = { a, w: word }
-  if (a !== lastSavedAyah) { lastSavedAyah = a; saveLast({ surah: currentSurah(), ayah: ayahs[a].number }); updateWhere() }
-  centerOn(flat[f])
+  // the reader reached another page: turn to it
+  if (flatPage[f] !== shownPage) showPage(flatPage[f], flatPage[f] > shownPage ? 1 : -1)
+  const ay = ayahs[a]
+  if (ay.key !== lastSavedAyah) {
+    lastSavedAyah = ay.key
+    saveLast({ surah: ay.surah, ayah: ay.number, page: flatPage[f] })
+    updateWhere()
+    $('#srAyah').textContent = ay.uthmani
+  }
+  void updateAux()
 }
 
-let scrollAnim = 0
-function centerOn(el: HTMLElement | undefined, force = false) {
-  if (!el) return
-  const r = el.getBoundingClientRect()
-  const c = r.top + r.height / 2
-  const target = window.innerHeight * 0.42
-  // move only when the line changed (the word is off the reading line), so the page glides line by line
-  if (!force && Math.abs(c - target) < r.height * 0.6) return
-  const to = Math.max(0, window.scrollY + c - target)
-  if (reducedMotion) { window.scrollTo({ top: to }); return }
-  cancelAnimationFrame(scrollAnim)
-  const from = window.scrollY
-  const t0 = performance.now()
-  const dur = 650
-  const step = (t: number) => {
-    const k = Math.min(1, (t - t0) / dur)
-    const e = 1 - Math.pow(1 - k, 3)
-    window.scrollTo({ top: from + (to - from) * e })
-    if (k < 1) scrollAnim = requestAnimationFrame(step)
-  }
-  scrollAnim = requestAnimationFrame(step)
+/** First word on page n, as an ayah index and word. */
+function firstOnPage(n: number): { a: number; w: number } | null {
+  const f = flatPage.indexOf(n)
+  if (f < 0) return null
+  const a = ayahOfFlat(f)
+  return { a, w: f - flatStart[a] }
 }
-function recenter() { if (cur >= 0) centerOn(flat[cur], true) }
-window.addEventListener('resize', recenter)
+
+// ---------- the panel under the page: the current ayah's translation and transliteration ----------
+let auxFor = ''
+async function updateAux() {
+  if (!place || !(prefs.translation || prefs.translit)) return
+  const a = ayahs[place.a]
+  const ch = chapterById.get(a.surah)
+  $('#auxKey').textContent = `${ch ? ch.name : `Surah ${a.surah}`} · ayah ${a.number}`
+  if (prefs.translit) {
+    const tl = $('#auxTl')
+    tl.innerHTML = ''
+    a.translit.forEach((t, i) => {
+      const s = document.createElement('span')
+      s.textContent = t ?? ''
+      if (i === place!.w) s.className = 'now'
+      else if (i < place!.w) s.className = 'done'
+      else if (prefs.memorize) s.className = 'hide'
+      tl.append(s, ' ')
+    })
+  }
+  if (!prefs.translation) return
+  const want = `${a.key}:${prefs.translationId}`
+  if (auxFor === want) return
+  auxFor = want
+  const tr = $('#auxTr')
+  try {
+    const map = await loadPageTranslations(a.page, prefs.translationId)
+    if (auxFor === want) tr.textContent = map.get(a.key) ?? ''
+  } catch (e) {
+    if (auxFor === want) { auxFor = ''; tr.textContent = `${(e as Error).message}. It will show when the connection is back.` }
+  }
+}
+
+// ---------- turning pages: swipe, arrow keys, the arrows beside the page ----------
+async function turn(d: 1 | -1) {
+  if (!shownPage || navBusy) return
+  const target = shownPage + d
+  if (target < 1 || target > LAST_PAGE) { setStatus(d > 0 ? 'This is the last page.' : 'This is the first page.'); return }
+  navBusy = true
+  try {
+    if (target < run.start) { if (!(await resetRun(target))) return }
+    else if (target > run.end) { await extendRun(); if (target > run.end) return }
+    showPage(target, d)
+    const first = firstOnPage(target)
+    if (!first) return
+    if (mode === 'play') { void playAyah(first.a).catch((e) => { setStatus(friendly(e)); stopPlay() }); return }
+    mark(first.a, first.w)
+    // a take already open goes on from the new page
+    if (mode === 'recite' && prefs.source === 'pick' && follower && units && unitsFor === run.version) follower.pos = unitBeforePlace(units)
+    if (mode === 'idle') setStatus(`Page ${target}. Tap Recite, or Listen.`)
+  } finally { navBusy = false }
+}
+$('#pgPrev').onclick = () => { void turn(-1) }
+$('#pgNext').onclick = () => { void turn(1) }
+
+// a horizontal swipe turns the page: like a printed mushaf, the next page comes from the left (swipe right)
+let sx = 0, sy = 0, st = 0, swiping = false
+stage.addEventListener('touchstart', (e) => {
+  if (e.touches.length !== 1) { swiping = false; return }
+  swiping = true; sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = performance.now()
+}, { passive: true })
+stage.addEventListener('touchend', (e) => {
+  if (!swiping) return
+  swiping = false
+  const t = e.changedTouches[0]
+  const dx = t.clientX - sx, dy = t.clientY - sy
+  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && performance.now() - st < 800) {
+    suppressClick = performance.now()
+    void turn(dx > 0 ? 1 : -1)
+  }
+}, { passive: true })
+let suppressClick = 0
 
 // ---------- hands-free screen: chrome fades, the screen stays awake ----------
 type Mode = 'idle' | 'recite' | 'play'
@@ -523,19 +669,19 @@ function setMode(m: Mode) {
   playBtn.setAttribute('aria-label', m === 'play' ? 'Stop the reciter' : 'Listen to a reciter')
   playBtn.classList.toggle('on', m === 'play')
   whereBtn.classList.toggle('locked', m !== 'idle')
-  for (const b of [$('#srcPick'), $('#srcFind')]) (b as HTMLButtonElement).disabled = m !== 'idle'
+  for (const id of ['#srcPick', '#srcFind']) ($(id) as HTMLInputElement).disabled = m !== 'idle'
   if (m === 'idle') { clearTimeout(hideTimer); document.body.classList.remove('chrome-hidden'); void keepAwake(false) }
   else { closeSheet(); scheduleHide(); void keepAwake(true) }
 }
 
-page.addEventListener('click', (e) => {
+frame.addEventListener('click', (e) => {
+  if (performance.now() - suppressClick < 400) return
   if (mode === 'idle') {
     // tap a word to start from it
     const w = (e.target as HTMLElement).closest('.w') as HTMLElement | null
-    const f = w ? flat.indexOf(w) : -1
-    if (f < 0) return
-    let a = 0
-    while (a + 1 < flatStart.length && flatStart[a + 1] <= f) a++
+    const f = w?.dataset.f ? Number(w.dataset.f) : -1
+    if (f < 0 || flat[f] !== w) return
+    const a = ayahOfFlat(f)
     mark(a, f - flatStart[a])
     setStatus(`Ready from ayah ${ayahs[a].number}, word ${f - flatStart[a] + 1}. Tap Recite, or Listen.`)
     return
@@ -543,12 +689,12 @@ page.addEventListener('click', (e) => {
   if (document.body.classList.contains('chrome-hidden')) showChrome()
   else { clearTimeout(hideTimer); document.body.classList.add('chrome-hidden') }
 })
-// a tap anywhere outside the text (the empty margins, the header, the bar) brings the controls back too
+// a tap anywhere outside the page (the margins, the header, the bar) brings the controls back too
 document.addEventListener('pointerdown', (e) => {
   if (mode === 'idle' || !document.body.classList.contains('chrome-hidden')) return
-  if (!(e.target as HTMLElement).closest('#page')) showChrome(5000)
+  if (!(e.target as HTMLElement).closest('#frame')) showChrome(5000)
 })
-for (const el of [$('#top'), $('#dock')]) el.addEventListener('pointerdown', () => { if (mode !== 'idle') showChrome(5000) })
+for (const el of [top, dock]) el.addEventListener('pointerdown', () => { if (mode !== 'idle') showChrome(5000) })
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     if (mode !== 'idle') void keepAwake(true)
@@ -572,7 +718,7 @@ function friendly(e: any): string {
 
 async function prepareModel(): Promise<Model> {
   if (!KEY) throw new Error('This build has no Quran Lab key.')
-  client = await TajweedClient.create({ key: KEY, appVersion: '1.2.0' })
+  client = await TajweedClient.create({ key: KEY, appVersion: APP_VERSION })
   progress.hidden = false
   const bar = progress.firstElementChild as HTMLElement
   await client.prefetch({
@@ -592,17 +738,40 @@ async function prepareModel(): Promise<Model> {
 
 // ---------- expected units for following ----------
 let units: Unit[] | null = null
+let unitsFor = -1 // the run version the units were built for
+let unitsUpTo = 0 // how many of the run's ayahs the units cover
+let topping: Promise<void> = Promise.resolve()
 
-async function buildUnits(m: Model): Promise<Unit[]> {
+/** Add the units of ayahs loaded since the units were built (pages added while following). One at a time. */
+function topUpUnits(): Promise<void> {
+  topping = topping.then(async () => {
+    const m = model
+    if (!m || !units || unitsFor !== run.version) return
+    const version = run.version, us = units
+    const from = unitsUpTo
+    let to = from
+    while (to < ayahs.length && ayahs[to].complete) to++
+    if (to <= from) return
+    const more = await buildUnits(m, from, to)
+    if (version !== run.version || units !== us) return
+    us.push(...more)
+    unitsUpTo = to
+  }).catch(() => {})
+  return topping
+}
+
+/** Units of the run's complete ayahs from index `from` on (the model's reference, mapped to the page's words). */
+async function buildUnits(m: Model, from = 0, to = Infinity): Promise<Unit[]> {
   const ref = m.reference
   if (!ref) return []
   const bar = m.tokens.wordBar
   const blank = m.tokens.blank
   const out: Unit[] = []
-  for (let ai = 0; ai < ayahs.length; ai++) {
-    const a = ayahs[ai]
-    const surah = Number(a.key.split(':')[0])
-    const r = await ref.units(surah, a.number)
+  const list = ayahs
+  for (let ai = from; ai < Math.min(to, list.length); ai++) {
+    const a = list[ai]
+    if (!a.complete) break
+    const r = await ref.units(a.surah, a.number)
     const shown = a.words.length
     const minW = r.words.length ? Math.min(...r.words) : 0
     const count = r.wordCount || shown
@@ -610,7 +779,7 @@ async function buildUnits(m: Model): Promise<Unit[]> {
       const id = r.units[i]
       if (id === bar || id === blank) continue
       const w0 = r.words[i] - minW
-      // reference word index -> displayed word (they normally match one to one)
+      // reference word index -> word on the page (they normally match one to one)
       const word = count === shown ? w0 : Math.min(shown - 1, Math.floor((w0 * shown) / count))
       out.push({ id, ayahIdx: ai, word: Math.max(0, Math.min(shown - 1, word)) })
     }
@@ -636,8 +805,9 @@ let follower: Follower | null = null
 let resumeOnShow = false
 
 async function runTake(m: Model): Promise<{ reason: string; chunks: number }> {
-  const surah = currentSurah()
-  const fromIdx = follower!.pos >= 0 ? units![follower!.pos].ayahIdx : (place?.a ?? 0)
+  // this take follows this run; if the run is replaced mid-take, the take ends and a new one starts
+  const as = ayahs, us = units!, f = follower!, version = run.version
+  const fromIdx = f.pos >= 0 ? us[f.pos].ayahIdx : (place?.a ?? 0)
   const s = SAMPLE_FOLLOW ? await m.listen({ from: m.sampleClips[0] }) : await m.listen({ endOnSilenceMs: SILENCE_MS })
   session = s
   setStatus('Listening… recite from the highlighted place.')
@@ -647,53 +817,62 @@ async function runTake(m: Model): Promise<{ reason: string; chunks: number }> {
   const events = (async () => { for await (const ev of s.events) if (ev.type === 'ended') reason = ev.reason })()
   for await (const chunk of s.chunks) {
     chunks++
+    if (version !== run.version) continue
     const heard = chunk.decoded.tokens.map((t) => t.id).filter((id) => id !== m.tokens.wordBar && id !== m.tokens.blank)
-    const p = follower!.update(heard)
-    if (p !== null) { moved = true; mark(units![p].ayahIdx, units![p].word) }
-    if (follower!.pos === units!.length - 1 && mode === 'recite') { await s.finish().catch(() => {}); reason = 'end' }
+    const p = f.update(heard)
+    if (p !== null) { moved = true; mark(us[p].ayahIdx, us[p].word) }
+    if (import.meta.env.DEV) (window as any).__qp = { chunks, heard: heard.length, units: us.length, pos: f.pos, text: chunk.decoded.text?.slice(-60) }
+    if (f.pos === us.length - 1 && run.end >= LAST_PAGE && mode === 'recite') { await s.finish().catch(() => {}); reason = 'end' }
   }
   await events.catch(() => {})
-  // one report per take: the ayahs this take followed (the app knows them, the reader chose the surah and place)
-  if (moved) {
-    const toIdx = units![follower!.pos].ayahIdx
-    s.reportRecited(surah, ayahs[Math.min(fromIdx, toIdx)].number, ayahs[Math.max(fromIdx, toIdx)].number)
+  // one report per take: the ayahs this take followed (the app knows them: the reader chose the place)
+  if (moved && f.pos >= 0) {
+    const toIdx = us[f.pos].ayahIdx
+    let lo = Math.min(fromIdx, toIdx)
+    const hi = Math.max(fromIdx, toIdx)
+    const surah = as[hi].surah
+    while (as[lo].surah !== surah) lo++
+    s.reportRecited(surah, as[lo].number, as[hi].number)
   }
   session = null
-  return { reason: reason === 'end' ? 'end' : reason, chunks }
+  return { reason, chunks }
 }
 
 async function startRecite() {
   if (mode === 'recite') return stopRecite()
   if (mode === 'play') stopPlay()
   setMode('recite')
+  hideFirstNote()
   try {
     const m = model ?? (await (modelReady ??= prepareModel()))
-    if (!units) {
-      setStatus('Preparing the page…')
-      units = await buildUnits(m)
-    }
-    if (!units.length) throw new Error('This model build has no ayah reference, so the page cannot follow along.')
-    follower = new Follower(units)
-    follower.pos = unitBeforePlace(units)
-    centerOn(flat[Math.max(0, cur)] ?? flat[0], true)
     let empty = 0
     while (modeNow() === 'recite') {
+      if (unitsFor !== run.version || !units || !follower) {
+        // a new run (another page or passage): line up its words with the model's reference again
+        setStatus('Preparing the page…')
+        const version = run.version
+        let n = 0
+        while (n < ayahs.length && ayahs[n].complete) n++
+        const us = await buildUnits(m, 0, n)
+        if (version !== run.version) continue
+        units = us; unitsFor = version; unitsUpTo = n
+        void topUpUnits()
+        if (!units.length) throw new Error('This model build has no ayah reference, so the page cannot follow along.')
+        follower = new Follower(units)
+        follower.pos = unitBeforePlace(units)
+        if (modeNow() !== 'recite') break
+      }
       const t0 = performance.now()
       const { reason, chunks } = await runTake(m)
       if (modeNow() !== 'recite') break
       if (SAMPLE_FOLLOW) {
-        setStatus(`Sample followed to ayah ${place ? ayahs[place.a].number : 0}, word ${place ? place.w + 1 : 0}`)
-        page.dataset.sampleDone = '1'
+        const a = place ? ayahs[place.a] : null
+        setStatus(`Sample followed to ${a ? a.key : '0:0'}, word ${place ? place.w + 1 : 0}`)
+        frame.dataset.sampleDone = '1'
         break
       }
-      if (reason === 'end') {
-        // the surah is done: back to the top and straight back to listening
-        clearMarks()
-        follower.pos = -1
-        setStatus('End of the surah. Listening again from the top.')
-        window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' })
-        continue
-      }
+      if (unitsFor !== run.version) continue // the reader moved to another page or passage
+      if (reason === 'end') { setStatus('You reached the end of the Quran. May Allah accept it.'); break }
       if (reason === 'hidden' || reason === 'background') { setStatus('Paused while the page was hidden. Tap Recite to go on.'); resumeOnShow = true; break }
       if (reason === 'error' || reason === 'interrupted') { setStatus('Listening stopped. Tap Recite to go on.'); break }
       // silence, the take's length limit: listen again from the same place
@@ -714,30 +893,39 @@ async function stopRecite() {
   await stopFind()
 }
 
+function hideFirstNote() {
+  if (!firstNote.hidden) { firstNote.hidden = true; store.set('qp.noteSeen', true) }
+}
+
 // ---------- Listen: a reciter plays the ayahs, the words light up with the audio ----------
-let audioMap: Map<string, AyahAudio> | null = null
-let audioFor = ''
+const audioMaps = new Map<string, Promise<Map<string, AyahAudio>>>()
+let audioRun = -1
 let playIdx = -1
 let playRaf = 0
 const nextAudio = new Audio()
 nextAudio.preload = 'auto'
+
+function audioFor(surah: number) {
+  const k = `${prefs.reciter}:${surah}`
+  let p = audioMaps.get(k)
+  if (!p) { p = loadSurahAudio(prefs.reciter, surah); p.catch(() => audioMaps.delete(k)); audioMaps.set(k, p) }
+  return p
+}
 
 async function startPlay() {
   if (mode === 'play') return stopPlay(true)
   if (mode === 'recite') await stopRecite() // the microphone is off before any audio plays
   if (!ayahs.length) return
   setMode('play')
+  hideFirstNote()
   try {
-    const want = `${prefs.reciter}:${currentSurah()}`
-    if (!audioMap || audioFor !== want) {
-      setStatus('Loading the recitation…')
-      audioMap = await loadSurahAudio(prefs.reciter, currentSurah())
-      audioFor = want
-    }
+    const start = place ? place.a : (firstOnPage(shownPage)?.a ?? 0)
+    setStatus('Loading the recitation…')
+    await audioFor(ayahs[start].surah)
     if (modeNow() !== 'play') return
     const reciter = reciterSel.selectedOptions[0]?.textContent ?? 'the reciter'
     setStatus(`Playing ${reciter}. Tap Stop to end.`)
-    await playAyah(place ? place.a : 0)
+    await playAyah(start)
   } catch (e) {
     setStatus(friendly(e))
     stopPlay()
@@ -745,19 +933,24 @@ async function startPlay() {
 }
 
 async function playAyah(i: number) {
-  if (mode !== 'play' || !audioMap) return
-  if (i >= ayahs.length) { stopPlay(); setStatus('End of the surah.'); return }
-  const info = audioMap.get(ayahs[i].key)
-  if (!info) { setStatus(`No audio for ayah ${ayahs[i].number} from this reciter.`); stopPlay(); return }
+  if (mode !== 'play') return
+  if (i >= ayahs.length - 2 && run.end < LAST_PAGE) await extendRun()
+  if (i >= ayahs.length) { stopPlay(); setStatus('The end of the Quran.'); return }
+  const ay = ayahs[i]
+  const map = await audioFor(ay.surah)
+  if (mode !== 'play') return
+  const info = map.get(ay.key)
+  if (!info) { setStatus(`No audio for ${ay.key} from this reciter.`); stopPlay(); return }
   playIdx = i
+  audioRun = run.version
   audio.src = info.url
-  const next = ayahs[i + 1] && audioMap.get(ayahs[i + 1].key)
-  if (next) nextAudio.src = next.url
+  const nx = ayahs[i + 1]
+  if (nx) void audioFor(nx.surah).then((m2) => { const n2 = m2.get(nx.key); if (n2) nextAudio.src = n2.url }).catch(() => {})
   mark(i, info.words.length ? info.words[0].word : -1)
   await audio.play()
   cancelAnimationFrame(playRaf)
   const tick = () => {
-    if (mode !== 'play' || playIdx !== i) return
+    if (mode !== 'play' || playIdx !== i || audioRun !== run.version) return
     if (info.words.length) {
       const t = audio.currentTime * 1000
       let w = info.words[0].word
@@ -768,7 +961,11 @@ async function playAyah(i: number) {
   }
   playRaf = requestAnimationFrame(tick)
 }
-audio.addEventListener('ended', () => { if (mode === 'play') void playAyah(playIdx + 1).catch((e) => { setStatus(friendly(e)); stopPlay() }) })
+audio.addEventListener('ended', () => {
+  if (mode !== 'play') return
+  const next = audioRun === run.version ? playIdx + 1 : (place ? place.a + 1 : 0)
+  void playAyah(next).catch((e) => { setStatus(friendly(e)); stopPlay() })
+})
 audio.addEventListener('error', () => { if (mode === 'play') { setStatus('The audio could not be played. Check your connection.'); stopPlay() } })
 
 function stopPlay(byUser = false) {
@@ -786,19 +983,21 @@ let pending: { surah: number; ayah: number; word: number } | null = null
 let jumping = false
 let findState = ''
 
-function setSource(src: 'pick' | 'find') {
+function setSource(src: 'pick' | 'find', announce = true) {
   prefs.source = src
   store.set('qp.src', src)
-  $('#srcPick').setAttribute('aria-checked', String(src === 'pick'))
-  $('#srcFind').setAttribute('aria-checked', String(src === 'find'))
+  ;($('#srcPick') as HTMLInputElement).checked = src === 'pick'
+  ;($('#srcFind') as HTMLInputElement).checked = src === 'find'
   document.body.classList.toggle('find', src === 'find')
-  updateWhere()
-  if (mode === 'idle') {
+  const chip = $('#modeChip')
+  chip.textContent = src === 'find' ? 'Find my place' : 'Picked passage'
+  chip.setAttribute('aria-label', `Recite mode: ${src === 'find' ? 'Find my place' : 'follow the picked passage'}. Change in Settings.`)
+  if (mode === 'idle' && announce) {
     setStatus(src === 'find'
       ? 'Find my place: tap Recite and start anywhere in the Quran. The page finds you.'
-      : 'Pick a surah and ayah, then tap Recite.')
+      : 'Pick a surah and ayah at the top, then tap Recite.')
   }
-  if (src === 'find') void ensureFinder()
+  if (src === 'find') void ensureFinder().catch((e) => setStatus(fp ? fp.finderError(e) : friendly(e)))
 }
 
 async function ensureFinder() {
@@ -832,21 +1031,21 @@ async function jump() {
     while (pending && mode === 'recite') {
       const p = pending
       pending = null
-      if (p.surah !== currentSurah() || !ayahs.some((a) => a.number === p.ayah)) {
-        surahNow = p.surah
-        fromAyah = 1
-        await showText()
-        const ch = chapters.find((c) => c.id === p.surah)
+      const ai = ayahs.findIndex((a) => a.surah === p.surah && a.number === p.ayah)
+      if (ai >= 0) { mark(ai, p.word - 1); continue }
+      if (await openAt(p.surah, p.ayah, p.word - 1)) {
+        const ch = chapterById.get(p.surah)
         setStatus(`Found you in ${ch ? ch.name : `surah ${p.surah}`}, ayah ${p.ayah}.`)
       }
-      const ai = ayahs.findIndex((a) => a.number === p.ayah)
-      if (ai >= 0) mark(ai, p.word - 1)
     }
+  } catch (e) {
+    setStatus(friendly(e))
   } finally { jumping = false }
 }
 
 async function startFind() {
   if (mode === 'play') stopPlay()
+  hideFirstNote()
   // the microphone has to be asked inside the tap on iOS: only possible once the module is here
   const prepared = fp && fp.finderLoaded() ? fp.prepareMic() : null
   setMode('recite')
@@ -874,9 +1073,9 @@ async function stopFind() {
   await t?.stop()
 }
 
-$('#srcPick').onclick = () => { if (mode === 'idle') setSource('pick') }
-$('#srcFind').onclick = () => { if (mode === 'idle') setSource('find') }
-setSource(prefs.source)
+$('#srcPick').onchange = () => { if (mode === 'idle') setSource('pick') }
+$('#srcFind').onchange = () => { if (mode === 'idle') setSource('find') }
+setSource(prefs.source, false)
 
 startBtn.onclick = () => {
   if (mode === 'recite') { void stopRecite(); return }
@@ -884,86 +1083,64 @@ startBtn.onclick = () => {
   else void startRecite()
 }
 playBtn.onclick = () => { void startPlay() }
-prevBtn.onclick = () => { void stepAyah(-1) }
-nextBtn.onclick = () => { void stepAyah(1) }
 document.addEventListener('keydown', (e) => {
   if (openSheet || e.ctrlKey || e.metaKey || e.altKey) return
   const t = e.target as HTMLElement
-  if (t.closest('input, select, textarea, button')) return
-  const k = e.key.toLowerCase()
-  if (k === 'n' || k === 'j') { e.preventDefault(); void stepAyah(1) }
-  else if (k === 'p' || k === 'k') { e.preventDefault(); void stepAyah(-1) }
-  else if (k === ' ') { e.preventDefault(); startBtn.click() }
-  else if (k === 'l') { e.preventDefault(); playBtn.click() }
+  if (t.closest('input, select, textarea')) return
+  const k = e.key
+  // the mushaf reads right to left: the next page is to the left
+  if (k === 'ArrowLeft' || k === 'PageDown') { e.preventDefault(); void turn(1) }
+  else if (k === 'ArrowRight' || k === 'PageUp') { e.preventDefault(); void turn(-1) }
+  else if (k === ' ' && !t.closest('button')) { e.preventDefault(); startBtn.click() }
+  else if ((k === 'l' || k === 'L') && !t.closest('button')) { e.preventDefault(); playBtn.click() }
 })
 
-// ---------- moving the place: a chosen passage, or one ayah back or forward ----------
+// ---------- moving the place: a chosen passage ----------
 let navBusy = false
 
-/** Open surah `surah` with ayah `ayah` as the place (the page starts a few ayahs earlier when `context`). */
-async function goTo(surah: number, ayah: number, context = 0) {
+async function goTo(surah: number, ayah: number) {
   if (navBusy) return
   navBusy = true
   try {
     if (mode !== 'idle') { if (mode === 'play') stopPlay(); else await stopRecite() }
-    $('#resume').hidden = true
-    surahNow = surah
-    fromAyah = Math.max(1, ayah - context)
-    if (!(await showText())) return
-    const ai = ayahs.findIndex((a) => a.number === ayah)
-    if (ai >= 0) { mark(ai, 0); centerOn(flat[cur], true) }
+    if (!(await openAt(surah, ayah))) return
     if (mode === 'idle') setStatus(prefs.source === 'find' ? 'Tap Recite and start anywhere.' : `Ready from ayah ${ayah}. Tap Recite, or Listen.`)
+  } catch (e) {
+    setStatus(`${(e as Error).message}. Check your connection and try again.`)
   } finally { navBusy = false }
-}
-
-async function stepAyah(d: 1 | -1) {
-  if (!ayahs.length || navBusy) return
-  const base = place ? place.a : -1
-  const i = base + d
-  if (i >= 0 && i < ayahs.length) {
-    if (mode === 'play') { void playAyah(i).catch((e) => { setStatus(friendly(e)); stopPlay() }); return }
-    mark(i, 0)
-    centerOn(flat[cur], true)
-    // a take already open goes on from the new place
-    if (mode === 'recite' && prefs.source === 'pick' && follower && units) follower.pos = unitBeforePlace(units)
-    if (mode === 'idle') setStatus(`Ready from ayah ${ayahs[i].number}. Tap Recite, or Listen.`)
-    return
-  }
-  const ch = chapters.find((c) => c.id === surahNow)
-  if (i < 0) {
-    const first = ayahs[0].number
-    if (first > 1) return goTo(surahNow, first - 1, 9)
-    if (surahNow > 1) { const pc = chapters.find((c) => c.id === surahNow - 1); return goTo(surahNow - 1, pc?.verses ?? 1, 9) }
-    setStatus('This is the first ayah of the Quran.')
-  } else {
-    if (ch && surahNow < 114) return goTo(surahNow + 1, 1)
-    setStatus('This is the last ayah of the Quran.')
-  }
 }
 
 // ---------- boot ----------
 async function boot() {
   const last = readLast()
+  fit()
+  void loadCommonFonts().then(() => document.documentElement.classList.add('names-ready'))
   try {
     chapters = await loadChapters()
+    for (const c of chapters) chapterById.set(c.id, c)
     whereBtn.disabled = false
-    if (last && !(last.surah === 1 && last.ayah === 1)) {
-      const ch = chapters.find((c) => c.id === last.surah)
-      if (ch) {
-        $('#resumeWhere').textContent = `${ch.name}, ayah ${last.ayah}`
-        $('#resume').hidden = false
-        $('#resumeBtn').onclick = () => {
-          void goTo(last.surah, last.ayah)
-        }
-        $('#resumeX').onclick = () => { $('#resume').hidden = true }
+    const s = last?.surah ?? 1, a = last?.ayah ?? 1
+    let ok = false
+    if (last?.page && last.page >= 1 && last.page <= LAST_PAGE) {
+      if (await resetRun(last.page)) {
+        showPage(last.page)
+        const ai = ayahs.findIndex((x) => x.surah === s && x.number === a)
+        if (ai >= 0) mark(ai, 0)
+        ok = true
       }
     }
-    await showText()
-    if (last) saveLast(last) // opening the page does not overwrite where the reader stopped
+    if (!ok) ok = await openAt(s, a)
+    if (last && !(last.surah === 1 && last.ayah === 1)) {
+      const ch = chapterById.get(s)
+      setStatus(`Welcome back: ${ch ? ch.name : `surah ${s}`}, ayah ${a}.`)
+    }
     playBtn.disabled = false
   } catch (e) {
+    frame.innerHTML = `<p class="loading" dir="ltr"></p>`
+    frame.querySelector('p')!.textContent = `${(e as Error).message}. Check your connection and reload.`
     setStatus(`${(e as Error).message}. Check your connection and reload.`)
   }
+  fit()
   loadReciters()
     .then((rs) => {
       reciterSel.innerHTML = rs.map((r) => `<option value="${r.id}">${r.name}</option>`).join('')
@@ -1001,7 +1178,7 @@ async function sampleRun() {
   }
 }
 
-// app shell for the home-screen app (production only; it never touches models, audio or Quran.com)
+// app shell for the home-screen app (production only; it never touches models, audio, fonts or Quran.com)
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => { navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {}) })
 }

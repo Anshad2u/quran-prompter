@@ -1,20 +1,24 @@
 # Quran Prompter
 
-Recite, and the page follows along. A full black screen with very large Arabic text: the word you are on lights up, the words you have recited turn a quieter colour, and the page glides so the current line stays in the middle. While it listens the controls fade away (tap the text to bring them back) and the screen stays awake.
+Recite, and the mushaf page follows along. Each page is drawn like the printed Madani mushaf: 15 lines, the King Fahd Complex QCF V2 glyphs with their waqf marks, ayah-end markers with the ayah number, surah headers and the bismillah in their places, fixed page proportions that scale down on small phones instead of reflowing. The word you are on lights up, the words you have recited turn a quieter colour, and the page turns by itself when you reach the next one. While it listens the controls fade away (tap the page to bring them back) and the screen stays awake.
+
+Controls, kept minimal: the surah/ayah picker at the top, and a bottom bar with **Listen**, a big **Recite/Stop**, and **Settings**. Turn pages by swiping (touch), with the ← → arrow keys, or the arrows beside the page (mouse).
 
 Live: https://anshad2u.github.io/quran-prompter/
 
 ## Modes
 
-- **Pick a passage**: choose a surah and a starting ayah, tap **Recite** and read aloud. Quran Lab's TajweedFormer SDK listens on your device; the app follows your place in that passage. When you pause it goes back to listening by itself; at the end of the surah it returns to the top and keeps listening.
+Choose the mode in Settings ("When I tap Recite"); a small chip in the header shows which one is on.
+
+- **Follow the passage I picked**: choose a surah and a starting ayah (or turn to a page, or tap a word), tap **Recite** and read aloud. Quran Lab's TajweedFormer SDK listens on your device; the app follows your place across the pages. When you pause it goes back to listening by itself.
 - **Find my place**: tap **Recite** and start anywhere in the Quran. [Tilawa](https://tilawa.dev) listens on your device, finds the surah and ayah, and the page jumps there and follows word by word. Its model (about 25 to 68 MB) downloads only the first time you choose this mode.
 - **▶ Listen**: a reciter from Quran.com (Mishari al-Afasy, al-Husary, Abdul Basit and others) plays the ayahs and the words light up with the audio, using Quran.com's word timings. The microphone is never on while audio plays.
 
-Settings: text size, **Memorization** (words are blank placeholders and appear as your place reaches them; position only, no correctness marks), **English translation** under each ayah (Saheeh International or Abdel Haleem), transliteration, and the reciter. Your last surah and ayah and your settings are kept in this browser, and the page offers **Continue where you stopped** when you come back.
+Settings: **Memorization** (words on the page are placeholders and appear as your place reaches them; position only, no correctness marks), **English translation** and **transliteration** of the current ayah in a small panel under the page (Saheeh International or Abdel Haleem), an optional **Full screen** switch (never turned on by itself), and the reciter. Your last page, surah and ayah and your settings are kept in this browser, and the app opens where you stopped.
 
 - Runs in the browser, with no account. Both listening engines run on your device; this app sends no audio to a server.
 - It follows your place only. It does not mark mistakes or score a recitation. Automatic following can be wrong and doesn't replace a qualified teacher.
-- Quran text, translations, transliteration, reciters and audio timings come from the public [Quran.com API](https://api-docs.quran.com/).
+- Quran text, page layout, translations, transliteration, reciters and audio timings come from the public [Quran.com API](https://api-docs.quran.com/); the mushaf fonts from Quran Foundation's font CDN.
 
 ## Develop
 
@@ -30,4 +34,4 @@ The production build reads `VITE_QURANLAB_KEY` from `.env.production.local` loca
 
 - [Quran Lab's TajweedFormer SDK](https://sdk.quranlab.ai) (NPL-1.3), for Pick a passage. The SDK hears the recitation and reports what it heard; Quran Prompter uses that only to follow the reader's place.
 - [Tilawa](https://github.com/yazinsai/tilawa) (`@tilawa/core`, MIT code; models CC BY 4.0, trained on Tarteel's tlog, CC BY 4.0, and other open data listed in its NOTICE), for Find my place. Only its position events are used.
-- [Quran.com API](https://api-docs.quran.com/) for text, translations and recitations.
+- [Quran.com API](https://api-docs.quran.com/) for text, page and line layout, translations and recitations. Quran fonts provided by [Quran Foundation](https://quran.foundation/) (QCF V2 page fonts, Uthmanic Hafs, surah names), loaded from their documented font CDN.

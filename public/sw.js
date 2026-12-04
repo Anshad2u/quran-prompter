@@ -1,7 +1,7 @@
 // Quran Prompter app shell: the page and its own built files open offline after the first visit.
 // It only touches this site's own page and /assets/ scripts, styles and images. Everything else
-// (Quran.com text and audio, Quran Lab and Tilawa models, fonts) goes straight to the network untouched.
-const CACHE = 'qp-shell-v1'
+// (Quran.com text and audio, Quran Lab and Tilawa models, Quran Foundation fonts) goes straight to the network untouched.
+const CACHE = 'qp-shell-v2'
 const SHELL = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png']
 const SAFE = /\.(js|css|png|svg|webmanifest|woff2?)$/
 

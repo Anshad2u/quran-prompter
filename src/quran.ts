@@ -8,17 +8,8 @@ export interface Chapter {
   nameArabic: string
   translated: string
   verses: number
-}
-
-export interface Word {
-  text: string // Uthmani script
-  translit: string | null
-}
-
-export interface Ayah {
-  number: number
-  key: string // "1:1"
-  words: Word[] // recited words only: the ayah-end marker is left out
+  bismillahPre: boolean
+  pages: [number, number] // first and last mushaf page
 }
 
 export interface Reciter {
@@ -52,6 +43,8 @@ export async function loadChapters(): Promise<Chapter[]> {
     nameArabic: c.name_arabic,
     translated: c.translated_name?.name ?? '',
     verses: c.verses_count,
+    bismillahPre: !!c.bismillah_pre,
+    pages: [c.pages?.[0] ?? 1, c.pages?.[1] ?? c.pages?.[0] ?? 1],
   }))
 }
 
@@ -59,31 +52,6 @@ function plain(html: string): string {
   // the API marks footnotes with <sup foot_note=..>n</sup>; drop them, then any other tag
   const doc = new DOMParser().parseFromString(html.replace(/<sup[^>]*>.*?<\/sup>/g, ''), 'text/html')
   return (doc.body.textContent ?? '').replace(/\s+/g, ' ').trim()
-}
-
-/** All ayahs of a surah from `from` to its end, with their words. */
-export async function loadAyahs(surah: number, from: number, total: number): Promise<Ayah[]> {
-  const out: Ayah[] = []
-  const perPage = 50
-  let page = Math.floor((from - 1) / perPage) + 1
-  const lastPage = Math.ceil(total / perPage)
-  for (; page <= lastPage; page++) {
-    const d = await get(
-      `${API}/verses/by_chapter/${surah}?words=true&word_fields=text_uthmani&per_page=${perPage}&page=${page}&language=en`,
-      'the ayahs',
-    )
-    for (const v of d.verses) {
-      if (v.verse_number < from) continue
-      out.push({
-        number: v.verse_number,
-        key: v.verse_key,
-        words: (v.words as any[])
-          .filter((w) => w.char_type_name === 'word')
-          .map((w) => ({ text: w.text_uthmani ?? w.text, translit: w.transliteration?.text ?? null })),
-      })
-    }
-  }
-  return out
 }
 
 export async function loadReciters(): Promise<Reciter[]> {
@@ -109,16 +77,76 @@ export async function loadSurahAudio(reciter: number, surah: number): Promise<Ma
   return out
 }
 
-/** One English translation of ayahs `from`..`to` of a surah, keyed by verse key, as plain text. */
-export async function loadTranslations(surah: number, from: number, to: number, translation: number): Promise<Map<string, string>> {
-  const out = new Map<string, string>()
-  const perPage = 50
-  for (let page = Math.floor((from - 1) / perPage) + 1; page <= Math.ceil(to / perPage); page++) {
-    const d = await get(`${API}/verses/by_chapter/${surah}?translations=${translation}&per_page=${perPage}&page=${page}`, 'the translation')
-    for (const v of d.verses) {
-      const t = (v.translations as any[] | undefined)?.[0]?.text
-      if (t && v.verse_number >= from && v.verse_number <= to) out.set(v.verse_key, plain(t))
-    }
+// ---------- the printed Madani mushaf (QCF V2: 604 pages, 15 lines) ----------
+// Layout and glyph codes come from Quran.com's API (mushaf=1, word fields code_v2, line_number, page_number);
+// each page is drawn with its own QCF V2 font from Quran Foundation's font CDN, as their docs describe:
+// https://api-docs.quran.foundation/docs/tutorials/fonts/font-rendering
+
+export interface PWord {
+  key: string // "67:1"
+  surah: number
+  ayah: number
+  type: 'word' | 'end' | string
+  code: string // QCF V2 glyph code for this page's font
+  text: string // QPC Hafs Unicode text (fallback; the ayah-end marker's number)
+  uthmani: string
+  translit: string | null
+  line: number
+  page: number
+}
+export interface PageData { num: number; words: PWord[] }
+
+const pageCache = new Map<number, Promise<PageData>>()
+
+export function loadPage(num: number): Promise<PageData> {
+  let p = pageCache.get(num)
+  if (!p) {
+    p = get(
+      `${API}/verses/by_page/${num}?mushaf=1&words=true&word_fields=code_v2,text_qpc_hafs,text_uthmani,line_number,page_number&per_page=50&language=en`,
+      `page ${num}`,
+    ).then((d) => {
+      const words: PWord[] = []
+      for (const v of d.verses as any[]) {
+        const [s, a] = String(v.verse_key).split(':').map(Number)
+        for (const w of v.words as any[]) {
+          words.push({
+            key: v.verse_key, surah: s, ayah: a, type: w.char_type_name,
+            code: w.code_v2 ?? '', text: w.text_qpc_hafs ?? w.text_uthmani ?? '', uthmani: w.text_uthmani ?? '',
+            translit: w.transliteration?.text ?? null, line: Number(w.line_number), page: Number(w.page_number ?? num),
+          })
+        }
+      }
+      return { num, words }
+    })
+    p.catch(() => pageCache.delete(num))
+    pageCache.set(num, p)
   }
-  return out
+  return p
+}
+
+/** The mushaf page (QCF V2) an ayah starts on. */
+export async function pageOfAyah(surah: number, ayah: number): Promise<number> {
+  const d = await get(`${API}/verses/by_key/${surah}:${ayah}?words=true&word_fields=code_v2,page_number`, 'the page of that ayah')
+  const w = (d.verse?.words as any[] | undefined)?.[0]
+  return Number(w?.page_number ?? d.verse?.page_number ?? 1)
+}
+
+const tlCache = new Map<string, Promise<Map<string, string>>>()
+/** One English translation of every ayah on a mushaf page, keyed by verse key, as plain text. */
+export function loadPageTranslations(page: number, translation: number): Promise<Map<string, string>> {
+  const k = `${page}:${translation}`
+  let p = tlCache.get(k)
+  if (!p) {
+    p = get(`${API}/verses/by_page/${page}?mushaf=1&translations=${translation}&per_page=50`, 'the translation').then((d) => {
+      const out = new Map<string, string>()
+      for (const v of d.verses as any[]) {
+        const t = (v.translations as any[] | undefined)?.[0]?.text
+        if (t) out.set(v.verse_key, plain(t))
+      }
+      return out
+    })
+    p.catch(() => tlCache.delete(k))
+    tlCache.set(k, p)
+  }
+  return p
 }
