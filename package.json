@@ -1,7 +1,7 @@
 {
   "name": "quran-prompter",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,6 +13,8 @@
     "vite": "^8.4.0"
   },
   "dependencies": {
-    "@quran-lab/tajweedformer": "^4.0.3"
+    "@quran-lab/tajweedformer": "^4.0.3",
+    "@tilawa/core": "^2.0.1",
+    "onnxruntime-web": "^1.30.0"
   }
 }

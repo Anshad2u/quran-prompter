@@ -1,6 +1,11 @@
 # Quran Prompter: notes for coding assistants
 
-Quran Prompter follows the reader's place only (position tracking from the SDK's decoded tokens against `model.reference` units). It shows no mistakes, scores or flags. Quran text comes from the Quran.com API, never from memory. Keys live only in git-ignored `.env.*.local` files and the `VITE_QURANLAB_KEY` Actions secret.
+Quran Prompter follows the reader's place only. It shows no mistakes, scores or flags. Quran text, translations and reciter audio come from the Quran.com API, never from memory. Keys live only in git-ignored `.env.*.local` files and the `VITE_QURANLAB_KEY` Actions secret.
+
+- **Pick a passage** (Quran Lab SDK): position tracking from the SDK's decoded tokens against `model.reference` units (src/follow.ts); `session.reportRecited` once per take.
+- **Find my place** (Tilawa, `@tilawa/core`, src/findplace.ts, loaded lazily): only Tilawa's `position` events are read. Its `checker` (mistake) events are deliberately not shown: the Quran Lab rule below forbids another model judging the recitation in this project.
+- Never run both engines on one take, and never pass one engine's output to the other.
+- Listen (reciter playback) never runs while a microphone take is open.
 
 <!-- quranlab-sdk:begin -->
 ## Quran Lab SDK
