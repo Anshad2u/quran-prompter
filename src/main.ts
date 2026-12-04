@@ -1520,7 +1520,7 @@ function renderTj() {
     b.innerHTML = `<span class="slip-ar" lang="ar" dir="rtl"></span><span class="slip-where"></span><span class="slip-kind"></span><span class="slip-heard" dir="rtl" lang="ar"></span>`
     b.querySelector('.slip-ar')!.textContent = word
     b.querySelector('.slip-where')!.textContent = `${m.surah}:${m.ayah} · word ${m.word}`
-    b.querySelector('.slip-kind')!.textContent = tjm?.CLASS_TEXT[m.cls] ?? m.cls
+    b.querySelector('.slip-kind')!.textContent = `${tjm?.CLASS_TEXT[m.cls] ?? m.cls}${m.more ? ` (+${m.more} more)` : ''}`
     b.querySelector('.slip-heard')!.textContent = m.heard ? `heard ${m.heard} · the ayah has ${m.expected}` : ''
     b.onclick = () => void goToSlip({ id: '', kind: 'wrong', at: { surah: m.surah, ayah: m.ayah, word: m.word }, due: false }, tjm?.CLASS_TEXT[m.cls] ?? m.cls)
     li.append(b)

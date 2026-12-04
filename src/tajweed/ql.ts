@@ -102,6 +102,10 @@ export interface TajweedMark {
   cls: string
   heard: string
   expected: string
+  /** other flagged sites on the same word (not shown separately) */
+  more?: number
+  /** the shown site's fused value (internal, to pick the strongest site of a word) */
+  fused?: number
 }
 export interface AyahCheck { surah: number; ayah: number; marks: TajweedMark[]; ms: number }
 
@@ -383,9 +387,16 @@ async function check(heads: any, surah: number, ayah: number, words: number, pau
     if (!sc) continue
     if (stopped.has(s.word)) { stoppedHidden.push(`${surah}:${ayah}:${s.word + 1} ${sc}`); continue }
     const alt = s.classes[sc]
-    marks.push({ surah, ayah, word: s.word + 1, cls: sc, heard: spell(m, alt.alternative), expected: spell(m, s.window) })
+    // one mark per word: the site whose flagged class has the largest fused value (a missing word otherwise shows as
+    // a run of letter and vowel sites on the same word); the others are counted in `more`
+    const prev = marks.find((x) => x.word === s.word + 1)
+    const fused = alt.fused ?? 0
+    if (prev) { prev.more = (prev.more ?? 0) + 1; if (fused > (prev.fused ?? 0)) Object.assign(prev, { cls: sc, heard: spell(m, alt.alternative), expected: spell(m, s.window), fused }); continue }
+    marks.push({ surah, ayah, word: s.word + 1, cls: sc, heard: spell(m, alt.alternative), expected: spell(m, s.window), fused, more: 0 })
     byWord.add(s.word)
   }
+  // a spelling with no letter in it (a bare vowel sign, or nothing) is not shown as "heard"
+  for (const x of marks) if (!/[\u0621-\u064A]/.test(x.heard)) x.heard = ''
   // the per-word readout, where the site check did not already mark that word
   if (r.words && r.shown.word) {
     let at = 0
