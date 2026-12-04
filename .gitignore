@@ -23,6 +23,3 @@ dist-ssr
 *.sln
 *.sw?
 .ql-ref/
-
-# Quran Lab skill daily check stamp
-quranlab-sdk.checked

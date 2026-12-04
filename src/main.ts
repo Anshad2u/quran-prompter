@@ -1,5 +1,4 @@
 import './style.css'
-import { TajweedClient } from '@quran-lab/tajweedformer'
 import {
   loadChapters, loadReciters, loadSurahAudio, loadPage, pageOfAyah, loadPageTranslations, TRANSLATIONS,
   type Chapter, type AyahAudio, type PWord,
@@ -7,25 +6,15 @@ import {
 import {
   buildPage, justify, loadPageFont, loadCommonFonts, bismillahFrom, PAGE_W, PAGE_H, type BuiltPage,
 } from './mushaf.ts'
-import { Follower, type Unit } from './follow.ts'
+import type * as engine from './engine.ts'
 import * as stats from './stats.ts'
 
-// The SDK hears the recitation and reports what it heard. Quran Prompter only uses that to follow
-// the reader's place on the mushaf page: it shows no mistakes, scores or verdicts. Memorization mode reveals
-// words by that same place only. The reciter playback ("Listen") lights words by Quran.com's own audio
-// timings and never runs while the microphone is listening.
+// Tilawa (src/engine.ts) hears the recitation on this device and says where the reader is, and which words it
+// thinks were missed, changed, added or skipped. The page lights the reader's place and marks only the mistakes
+// Tilawa has confirmed (and an omission it flags as still owed), and takes a mark down when Tilawa withdraws it.
+// The reciter playback ("Listen") lights words by Quran.com's own audio timings and never runs while the
+// microphone is listening.
 
-type Client = Awaited<ReturnType<typeof TajweedClient.create>>
-type Model = Awaited<ReturnType<Client['model']>>
-type Session = Awaited<ReturnType<Model['listen']>>
-
-const APP_VERSION = '1.4.0'
-const KEY = import.meta.env.VITE_QURANLAB_KEY as string | undefined
-const params = new URLSearchParams(location.search)
-const SAMPLE_MODE = import.meta.env.DEV && params.has('quranlab-sample')
-// development only: ?quranlab-sample=follow feeds the model's first sample clip through the follow screen instead of the microphone
-const SAMPLE_FOLLOW = SAMPLE_MODE && params.get('quranlab-sample') === 'follow'
-const SILENCE_MS = 2500 // a take ends after this much quiet following speech; the app then listens again
 const LAST_PAGE = 604
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -46,7 +35,7 @@ const prefs = {
   // 'page': the 15-line mushaf page; 'flow': ayah by ayah in large text with inline translation
   view: (localStorage.getItem('qp.view') === 'flow' ? 'flow' : 'page') as 'page' | 'flow',
   size: store.num('qp.size', innerWidth < 520 ? 40 : 52), // flowing view text size, px
-  // 'pick': the reader picks a passage and Quran Lab follows it; 'find': Tilawa finds the place from anywhere
+  // 'pick': the reader picks a passage (a Tilawa memorization session); 'find': Tilawa finds the place from anywhere
   source: (localStorage.getItem('qp.src') === 'find' ? 'find' : 'pick') as 'pick' | 'find',
 }
 type Last = { surah: number; ayah: number; page?: number }
@@ -70,7 +59,7 @@ const ICON = {
   revise: ico('<path d="M3 12s3.5-6.5 9-6.5S21 12 21 12s-3.5 6.5-9 6.5S3 12 3 12z"/><path d="M4 20 20 4"/>'),
   chevron: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
 }
-const NOTE = "Automatic following can be wrong and doesn't replace a qualified teacher."
+const NOTE = "Mistake marks are automatic and can be wrong. They check words, not tajweed, and don't replace a qualified teacher."
 
 $('#app').innerHTML = `
 <header id="top" class="chrome top">
@@ -110,6 +99,15 @@ $('#app').innerHTML = `
 
 <div id="firstNote" class="first-note" hidden><span>${NOTE}</span><button id="firstNoteX" class="iconbtn small" aria-label="Dismiss">✕</button></div>
 <div class="page-foot"></div>
+
+<section id="slips" class="slips" aria-labelledby="slipsTitle" hidden>
+  <div class="slips-head">
+    <h2 id="slipsTitle">Mistakes this take</h2>
+    <button id="slipsClear" class="pill small">Clear marks</button>
+    <button id="slipsX" class="iconbtn small" aria-label="Close the list (the marks stay)">✕</button>
+  </div>
+  <ul id="slipsList" class="slips-list" role="list"></ul>
+</section>
 
 <nav id="dock" class="chrome dock" aria-label="Prompter controls">
   <div class="controls">
@@ -156,8 +154,8 @@ $('#app').innerHTML = `
     <label class="field" id="sizeRow"><span>Text size <output id="sizeOut"></output></span><input id="size" type="range" min="28" max="120" step="2"></label>
     <div class="choice" role="radiogroup" aria-labelledby="howTitle">
       <h3 id="howTitle">When I tap Recite</h3>
-      <label class="opt"><input type="radio" name="src" value="pick" id="srcPick"><span><b>Follow the passage I picked</b><small>Choose a surah and ayah (top of the screen), then recite.</small></span></label>
-      <label class="opt"><input type="radio" name="src" value="find" id="srcFind"><span><b>Find my place</b><small>Start anywhere in the Quran; the page finds you. Downloads once.</small></span></label>
+      <label class="opt"><input type="radio" name="src" value="pick" id="srcPick"><span><b>Follow the passage I picked</b><small>Choose a surah and ayah (top of the screen), then recite on from there to the end of the surah.</small></span></label>
+      <label class="opt"><input type="radio" name="src" value="find" id="srcFind"><span><b>Find my place</b><small>Start anywhere in the Quran; the page finds you.</small></span></label>
     </div>
     <div class="toggles">
       <label class="toggle"><span>English translation<small id="tlWhere">the current ayah, under the page</small></span><input id="tl" type="checkbox" role="switch"></label>
@@ -169,12 +167,13 @@ $('#app').innerHTML = `
     <div class="about">
       <h3>How it works</h3>
       <p>Tap <b>Recite</b> and read aloud: the word you are on lights up and the page turns (or scrolls) by itself. <b>Listen</b> plays a reciter. <b>Revise</b> hides the words until your place reaches them, for memorizing: turn it on, then tap Recite. Turn pages by swiping, with the arrow keys, or the arrows beside the page. Tap a word to start from it.</p>
+      <p>While you recite, a word you seem to have missed or said differently gets a soft coral mark, an extra word a small dot, and a skipped ayah a bar. A mark goes away if you correct yourself. After Stop, the list shows the marks of that take; tap one to go to the word. In Revise, a marked word shows so you can see it. The recitation model downloads once, the first time you tap Recite.</p>
       <p class="warn">${NOTE}</p>
       <h3>Add to your home screen</h3>
       <p id="installHint">iPhone or iPad: tap Share, then Add to Home Screen. Android: open the browser menu and choose Install app.</p>
       <button id="installBtn" class="pill" hidden>Install app</button>
       <h3>Credits</h3>
-      <p>Text, page layout, translation, reciters and audio timing from Quran.com. Quran fonts provided by <a href="https://quran.foundation/" target="_blank" rel="noopener">Quran Foundation</a> (King Fahd Complex QCF V2). Following a picked passage listens with Quran Lab's TajweedFormer, on this device. Find my place uses <a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa</a> (code MIT; models <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, trained on Tarteel's tlog, CC BY 4.0, and other open data), on this device.</p>
+      <p>Text, page layout, translation, reciters and audio timing from Quran.com. Quran fonts provided by <a href="https://quran.foundation/" target="_blank" rel="noopener">Quran Foundation</a> (King Fahd Complex QCF V2). Listening, following and mistake marks: <a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa (tilawa.dev)</a>, on this device; models <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (trained on Tarteel's tlog, CC BY 4.0, and other open data), code MIT.</p>
     </div>
   </div>
 </section>
@@ -191,7 +190,6 @@ $('#app').innerHTML = `
 
 <div id="measure" class="measure" aria-hidden="true"></div>
 <audio id="audio" preload="auto"></audio>
-<pre id="sample" class="sample" hidden></pre>
 `
 
 const frame = $('#frame')
@@ -482,6 +480,7 @@ function addToRun(pages: BuiltPage[]) {
     }
     bp.el.remove()
   }
+  paintSlips()
   void fillFlowTl()
 }
 
@@ -625,14 +624,11 @@ async function resetRun(page: number) {
   pageEls.clear()
   addToRun(built)
   run.start = start; run.end = end
-  units = null; unitsFor = -1; unitsUpTo = 0
   audioRun = -1
-  // a Quran Lab take that was following the old pages ends; the recite loop starts a new one on these
-  if (session && mode === 'recite' && prefs.source === 'pick') void session.finish().catch(() => {})
   return true
 }
 
-/** Load the next page onto the end of the run (and its units, when a take is following). */
+/** Load the next page onto the end of the run. */
 function extendRun(): Promise<void> {
   if (extending) return extending
   if (run.end >= LAST_PAGE) return Promise.resolve()
@@ -643,7 +639,6 @@ function extendRun(): Promise<void> {
       if (version !== run.version || bp.num !== run.end + 1) return
       addToRun([bp])
       run.end = bp.num
-      void topUpUnits()
     } catch (e) {
       console.warn('Could not load the next page', e)
     } finally { extending = null }
@@ -796,8 +791,8 @@ async function turn(d: 1 | -1) {
     if (mode === 'play') { void playAyah(first.a).catch((e) => { setStatus(friendly(e)); stopPlay() }); return }
     mark(first.a, first.w)
     if (prefs.view === 'flow') centerOn(fflat[cur], true)
-    // a take already open goes on from the new page
-    if (mode === 'recite' && prefs.source === 'pick' && follower && units && unitsFor === run.version) follower.pos = unitBeforePlace(units)
+    // a picked-passage take goes on from the new page
+    if (mode === 'recite' && prefs.source === 'pick' && take) void restartTake()
     if (mode === 'idle') setStatus(`Page ${target}. Tap Recite, or Listen.`)
   } finally { navBusy = false }
 }
@@ -896,196 +891,303 @@ document.addEventListener('visibilitychange', () => {
   }
 })
 
-// ---------- the model ----------
-let client: Client | null = null
-let model: Model | null = null
-let modelReady: Promise<Model> | null = null
+// ---------- the engine (Tilawa): its code loads at start-up, its model on the first Recite ----------
+type Eng = typeof engine
+let eng: Eng | null = null
+let engLoad: Promise<Eng> | null = null
+function engineMod(): Promise<Eng> {
+  engLoad ??= import('./engine.ts').then((m) => (eng = m)).catch((e) => { engLoad = null; throw e })
+  return engLoad
+}
 
 function friendly(e: any): string {
-  const code = e?.code as string | undefined
-  if (code === 'needs_connection' || code === 'download_failed') return 'Connect to the internet and try again.'
-  if (code === 'microphone_denied') return 'Microphone access was refused. Allow it in your browser settings, then tap Recite.'
-  if (code === 'microphone_unavailable') return 'No microphone was found on this device.'
-  if (code === 'runtime_unsupported') return 'This browser cannot run the recitation model. Try a current Chrome, Edge, Firefox or Safari.'
+  if (eng && (e?.reason || /Tilawa|Model/.test(e?.name ?? ''))) return eng.engineError(e)
   return (e?.message as string) || 'Something went wrong. Try again later.'
 }
 
-async function prepareModel(): Promise<Model> {
-  if (!KEY) throw new Error('This build has no Quran Lab key.')
-  client = await TajweedClient.create({ key: KEY, appVersion: APP_VERSION })
+/** The model, downloaded once with progress (later loads come from this browser's cache). */
+let warming: Promise<engine.Tilawa> | null = null
+async function loadModel(): Promise<engine.Tilawa> {
+  const m = eng ?? (await engineMod())
+  if (m.engineLoaded()) return m.loadEngine(() => {})
+  if (warming) {
+    setStatus('Opening the recitation model…')
+    try { return await warming } catch { warming = null }
+  }
   progress.hidden = false
   const bar = progress.firstElementChild as HTMLElement
-  await client.prefetch({
-    onProgress: ({ bytesDone, bytesTotal }) => {
-      const pct = bytesTotal ? Math.round((bytesDone / bytesTotal) * 100) : 0
-      if (modeNow() !== 'idle') return // a take or playback owns the status line
-      bar.style.width = `${pct}%`
-      setStatus(`Downloading the recitation model (once): ${pct}%`)
-    },
-  })
-  if (modeNow() === 'idle') setStatus('Opening the recitation model…')
-  const m = await client.model()
-  progress.hidden = true
-  model = m
-  return m
+  let cached = true
+  try {
+    return await m.loadEngine((stage, f, fromCache) => {
+      if (stage === 'model' && !fromCache) cached = false
+      bar.style.width = `${Math.round(f * 100)}%`
+      if (stage === 'warmup') setStatus(cached ? 'Opening the recitation model…' : 'Preparing the recitation model…')
+      else if (stage === 'model') setStatus(fromCache ? 'Opening the recitation model…' : `Downloading the recitation model (only this once): ${Math.round(f * 100)}%`)
+      else if (!fromCache) setStatus(`Downloading the Quran reference (only this once): ${Math.round(f * 100)}%`)
+    }).then((t) => { store.set('qp.model', true); return t })
+  } finally { progress.hidden = true }
+}
+/** Once the model has been downloaded on this device, open it from the cache in the background so Recite starts at once. */
+function warmModel() {
+  if (!store.bool('qp.model', false) || warming || eng?.engineLoaded()) return
+  warming = engineMod().then((m) => m.loadEngine(() => {}))
+  warming.catch(() => { warming = null })
 }
 
-// ---------- expected units for following ----------
-let units: Unit[] | null = null
-let unitsFor = -1 // the run version the units were built for
-let unitsUpTo = 0 // how many of the run's ayahs the units cover
-let topping: Promise<void> = Promise.resolve()
-
-/** Add the units of ayahs loaded since the units were built (pages added while following). One at a time. */
-function topUpUnits(): Promise<void> {
-  topping = topping.then(async () => {
-    const m = model
-    if (!m || !units || unitsFor !== run.version) return
-    const version = run.version, us = units
-    const from = unitsUpTo
-    let to = from
-    while (to < ayahs.length && ayahs[to].complete) to++
-    if (to <= from) return
-    const more = await buildUnits(m, from, to)
-    if (version !== run.version || units !== us) return
-    us.push(...more)
-    unitsUpTo = to
-  }).catch(() => {})
-  return topping
-}
-
-/** Units of the run's complete ayahs from index `from` on (the model's reference, mapped to the page's words). */
-async function buildUnits(m: Model, from = 0, to = Infinity): Promise<Unit[]> {
-  const ref = m.reference
-  if (!ref) return []
-  const bar = m.tokens.wordBar
-  const blank = m.tokens.blank
-  const out: Unit[] = []
-  const list = ayahs
-  for (let ai = from; ai < Math.min(to, list.length); ai++) {
-    const a = list[ai]
-    if (!a.complete) break
-    const r = await ref.units(a.surah, a.number)
-    const shown = a.words.length
-    const minW = r.words.length ? Math.min(...r.words) : 0
-    const count = r.wordCount || shown
-    for (let i = 0; i < r.units.length; i++) {
-      const id = r.units[i]
-      if (id === bar || id === blank) continue
-      const w0 = r.words[i] - minW
-      // reference word index -> word on the page (they normally match one to one)
-      const word = count === shown ? w0 : Math.min(shown - 1, Math.floor((w0 * shown) / count))
-      out.push({ id, ayahIdx: ai, word: Math.max(0, Math.min(shown - 1, word)) })
-    }
-  }
-  return out
-}
-
-/** The last unit before the current place, so a new start follows on from where the page is. */
-function unitBeforePlace(us: Unit[]): number {
-  if (!place) return -1
-  let idx = -1
-  for (let i = 0; i < us.length; i++) {
-    const u = us[i]
-    if (u.ayahIdx < place.a || (u.ayahIdx === place.a && u.word < place.w)) idx = i
-    else break
-  }
-  return idx
-}
-
-// ---------- reciting: the microphone follows the reader ----------
-let session: Session | null = null
-let follower: Follower | null = null
+// ---------- reciting: one take from Recite to Stop (one Tilawa session, or a few when it rolls on to the next surah) ----------
+let take: engine.Take | null = null
+let takeSeq = 0
+let takeState = ''
 let resumeOnShow = false
+let pending: engine.WordRef | null = null
+let jumping = false
+let rollTimer = 0
+let restarting: Promise<void> | null = null
+const heard = new Set<string>() // "s:a:w" of every word the place reached in this take (for the length of a skip)
+const wkey = (s: number, a: number, w: number) => `${s}:${a}:${w}`
 
-async function runTake(m: Model): Promise<{ reason: string; chunks: number }> {
-  // this take follows this run; if the run is replaced mid-take, the take ends and a new one starts
-  const as = ayahs, us = units!, f = follower!, version = run.version
-  const fromIdx = f.pos >= 0 ? us[f.pos].ayahIdx : (place?.a ?? 0)
-  const s = SAMPLE_FOLLOW ? await m.listen({ from: m.sampleClips[0] }) : await m.listen({ endOnSilenceMs: SILENCE_MS })
-  session = s
-  setStatus('Listening… recite from the highlighted place.')
-  let reason = ''
-  let chunks = 0
-  let moved = false
-  const events = (async () => { for await (const ev of s.events) if (ev.type === 'ended') reason = ev.reason })()
-  for await (const chunk of s.chunks) {
-    chunks++
-    if (version !== run.version) continue
-    const heard = chunk.decoded.tokens.map((t) => t.id).filter((id) => id !== m.tokens.wordBar && id !== m.tokens.blank)
-    const p = f.update(heard)
-    if (p !== null) { moved = true; mark(us[p].ayahIdx, us[p].word); noteReached() }
-    if (import.meta.env.DEV) (window as any).__qp = { chunks, heard: heard.length, units: us.length, pos: f.pos, text: chunk.decoded.text?.slice(-60) }
-    if (f.pos === us.length - 1 && run.end >= LAST_PAGE && mode === 'recite') { await s.finish().catch(() => {}); reason = 'end' }
-  }
-  await events.catch(() => {})
-  // one report per take: the ayahs this take followed (the app knows them: the reader chose the place)
-  if (moved && f.pos >= 0) {
-    const toIdx = us[f.pos].ayahIdx
-    let lo = Math.min(fromIdx, toIdx)
-    const hi = Math.max(fromIdx, toIdx)
-    const surah = as[hi].surah
-    while (as[lo].surah !== surah) lo++
-    s.reportRecited(surah, as[lo].number, as[hi].number)
-  }
-  session = null
-  return { reason, chunks }
+function surahName(n: number) { const c = chapterById.get(n); return c ? c.name : `surah ${n}` }
+
+/** Pick a passage: from the reader's place to the end of its surah. */
+function passageHere(): engine.MemorizationPassage | null {
+  const at = place ?? firstOnPage(shownPage)
+  if (!at || !ayahs[at.a]) return null
+  const a = ayahs[at.a]
+  const ch = chapterById.get(a.surah)
+  return { surah: a.surah, fromAyah: a.number, toAyah: Math.max(a.number, ch?.verses ?? a.number) }
+}
+
+async function openTake(prepared: engine.Prepared | null) {
+  const t = await loadModel()
+  if (modeNow() !== 'recite') { prepared?.release(); return }
+  const passage = prefs.source === 'pick' ? passageHere() : null
+  if (prefs.source === 'pick' && !passage) throw new Error('The page is still loading. Tap Recite again in a moment.')
+  const m = eng ?? (await engineMod())
+  const seq = ++takeSeq
+  const tk = new m.Take(t, passage, {
+    place: (w) => { if (seq === takeSeq) onTakePlace(w) },
+    state: (s) => { if (seq === takeSeq) onTakeState(s) },
+    // the last decisions of a take that is closing still count
+    checker: (e) => onChecker(e),
+    withdrawn: (ws) => { if (seq === takeSeq) onWithdrawn(ws) },
+  })
+  take = tk
+  takeState = ''
+  onTakeState('acquiring')
+  try { await tk.start(prepared) } catch (e) { if (take === tk) take = null; void tk.stop(); throw e }
+  if (take !== tk || modeNow() !== 'recite') { void tk.stop(); return }
+  setStatus(passage
+    ? `Listening… recite ${surahName(passage.surah)} from ayah ${passage.fromAyah}.`
+    : 'Listening… start reciting anywhere. The page will find you.')
+}
+
+/** End the open take and start another from the place (another page, the next surah). The microphone stays allowed. */
+function restartTake(): Promise<void> {
+  restarting ??= (async () => {
+    clearTimeout(rollTimer)
+    const old = take
+    take = null
+    takeSeq++
+    pending = null
+    await old?.stop()
+    if (modeNow() !== 'recite') return
+    try { await openTake(null) } catch (e) { setStatus(friendly(e)); if (modeNow() === 'recite') setMode('idle') }
+  })().finally(() => { restarting = null })
+  return restarting
 }
 
 async function startRecite() {
   if (mode === 'recite') return stopRecite()
   if (mode === 'play') stopPlay()
-  setMode('recite')
   hideFirstNote()
+  // the microphone has to be asked inside the tap on iOS
+  const prepared = eng ? eng.prepareMic() : null
+  setMode('recite')
+  clearSlips()
+  heard.clear()
   try {
-    const m = model ?? (await (modelReady ??= prepareModel()))
-    let empty = 0
-    while (modeNow() === 'recite') {
-      if (unitsFor !== run.version || !units || !follower) {
-        // a new run (another page or passage): line up its words with the model's reference again
-        setStatus('Preparing the page…')
-        const version = run.version
-        let n = 0
-        while (n < ayahs.length && ayahs[n].complete) n++
-        const us = await buildUnits(m, 0, n)
-        if (version !== run.version) continue
-        units = us; unitsFor = version; unitsUpTo = n
-        void topUpUnits()
-        if (!units.length) throw new Error('This model build has no ayah reference, so the page cannot follow along.')
-        follower = new Follower(units)
-        follower.pos = unitBeforePlace(units)
-        if (modeNow() !== 'recite') break
-      }
-      const t0 = performance.now()
-      const { reason, chunks } = await runTake(m)
-      if (modeNow() !== 'recite') break
-      if (SAMPLE_FOLLOW) {
-        const a = place ? ayahs[place.a] : null
-        setStatus(`Sample followed to ${a ? a.key : '0:0'}, word ${place ? place.w + 1 : 0}`)
-        frame.dataset.sampleDone = '1'
-        break
-      }
-      if (unitsFor !== run.version) continue // the reader moved to another page or passage
-      if (reason === 'end') { setStatus('You reached the end of the Quran. May Allah accept it.'); break }
-      if (reason === 'hidden' || reason === 'background') { setStatus('Paused while the page was hidden. Tap Recite to go on.'); resumeOnShow = true; break }
-      if (reason === 'error' || reason === 'interrupted') { setStatus('Listening stopped. Tap Recite to go on.'); break }
-      // silence, the take's length limit: listen again from the same place
-      empty = chunks === 0 && performance.now() - t0 < 1500 ? empty + 1 : 0
-      if (empty >= 2) { setStatus('The microphone stopped answering. Tap Recite to try again.'); break }
-    }
+    await openTake(prepared)
   } catch (e) {
+    prepared?.release()
+    take = null
     setStatus(friendly(e))
-  } finally {
     if (modeNow() === 'recite') setMode('idle')
   }
 }
 
 async function stopRecite() {
+  clearTimeout(rollTimer)
+  const wasOpen = !!take
   setMode('idle')
   setStatus('Stopped.')
-  await session?.finish().catch(() => {})
-  await stopFind()
+  const t = take
+  take = null
+  takeSeq++
+  pending = null
+  await restarting
+  await t?.stop()
+  if (wasOpen && modeNow() === 'idle') {
+    const n = confirmedSlips().length
+    setStatus(n ? 'Stopped. Marks are on the words.' : 'Stopped. No word mistakes were marked this take.')
+    if (n) showSlips()
+  }
 }
+
+function onTakeState(st: string) {
+  if (st === takeState) return
+  takeState = st
+  live.querySelector('span')!.textContent =
+    st === 'locked' ? 'Following' : st === 'ambiguous' ? 'Narrowing down…' : st === 'acquiring' ? (prefs.source === 'find' ? 'Finding your place…' : 'Listening') : 'Listening'
+}
+
+function onTakePlace(p: engine.WordRef) {
+  heard.add(wkey(p.surah, p.ayah, p.word))
+  pending = p
+  if (!jumping) void jump()
+  const ps = take?.passage
+  if (!ps) return
+  clearTimeout(rollTimer)
+  if (p.surah === ps.surah && p.ayah === ps.toAyah) {
+    // the last ayah of the surah: once its last word is said and a moment passes, go on with the next surah
+    const ai = ayahs.findIndex((a) => a.surah === p.surah && a.number === p.ayah)
+    if (ai >= 0 && p.word >= ayahs[ai].words.length) rollTimer = window.setTimeout(() => void rollOn(ps.surah), 3500)
+  } else if (p.surah !== ps.surah || p.ayah < ps.fromAyah) {
+    // the reader is clearly somewhere else: follow there with a passage of its own
+    rollTimer = window.setTimeout(() => { if (take?.passage === ps) void restartTake() }, 1500)
+  }
+}
+
+async function rollOn(surah: number) {
+  if (modeNow() !== 'recite') return
+  if (surah >= 114) { setStatus('You reached the end of the Quran. May Allah accept it.'); await stopRecite(); return }
+  if (!(await openAt(surah + 1, 1))) return
+  setStatus(`On to ${surahName(surah + 1)}.`)
+  await restartTake()
+}
+
+function onWithdrawn(ws: engine.WordRef[]) {
+  for (const w of ws) {
+    heard.delete(wkey(w.surah, w.ayah, w.word))
+    const f = flatOf(w)
+    if (f >= 0 && f < cur) { flat[f].classList.remove('done'); fflat[f]?.classList.remove('done') }
+  }
+}
+
+async function jump() {
+  jumping = true
+  try {
+    while (pending && mode === 'recite') {
+      const p = pending
+      pending = null
+      const ai = ayahs.findIndex((a) => a.surah === p.surah && a.number === p.ayah)
+      if (ai >= 0) { mark(ai, p.word - 1); noteReached(); continue }
+      if (await openAt(p.surah, p.ayah, p.word - 1)) {
+        noteReached()
+        if (prefs.source === 'find') setStatus(`Found you in ${surahName(p.surah)}, ayah ${p.ayah}.`)
+      }
+    }
+  } catch (e) {
+    setStatus(friendly(e))
+  } finally { jumping = false }
+}
+
+// ---------- mistake marks: only what Tilawa confirmed (or an omission it says is still owed) ----------
+type SlipKind = 'missed' | 'wrong' | 'added' | 'skip'
+interface Slip { id: string; kind: SlipKind; at: engine.WordRef; due: boolean }
+const slips = new Map<string, Slip>()
+let painted: HTMLElement[] = []
+const KIND: Record<string, SlipKind> = { omitted_word: 'missed', wrong_word: 'wrong', added_word: 'added', skipped_passage: 'skip' }
+const KIND_LABEL: Record<SlipKind, string> = { missed: 'missed', wrong: 'different word', added: 'extra word', skip: 'skipped' }
+
+function onChecker(e: engine.CheckerEvent) {
+  const kind = KIND[e.errorClass]
+  if (!kind) return
+  if (e.state === 'confirmed') slips.set(e.id, { id: e.id, kind, at: e.location, due: false })
+  else if (e.state === 'suspected' && e.due) { if (!slips.has(e.id)) slips.set(e.id, { id: e.id, kind, at: e.location, due: true }) }
+  else if (e.state === 'resolved' || e.state === 'uncertain') { if (!slips.delete(e.id)) return }
+  else return
+  paintSlips()
+  if (!$('#slips').hidden) renderSlips()
+}
+const confirmedSlips = () => [...slips.values()].filter((s) => !s.due)
+
+/** flat index of a Tilawa word (1-based word), -1 when it is not in the run. */
+function flatOf(w: engine.WordRef): number {
+  const ai = ayahs.findIndex((a) => a.surah === w.surah && a.number === w.ayah)
+  if (ai < 0 || !ayahs[ai].words.length) return -1
+  return flatStart[ai] + Math.max(0, Math.min(ayahs[ai].words.length - 1, w.word - 1))
+}
+
+/** The words a skip covers: from its first word to the end of that ayah, and on through whole ayahs never heard. */
+function skipSpan(w: engine.WordRef): number[] {
+  const ai = ayahs.findIndex((a) => a.surah === w.surah && a.number === w.ayah)
+  if (ai < 0) return []
+  const out: number[] = []
+  const f0 = flatOf(w)
+  for (let f = f0; f < flatStart[ai] + ayahs[ai].words.length; f++) out.push(f)
+  for (let j = ai + 1; j < ayahs.length && j < ai + 20 && ayahs[j].surah === w.surah; j++) {
+    const a = ayahs[j]
+    if (a.words.some((_, i) => heard.has(wkey(a.surah, a.number, i + 1)))) break
+    for (let i = 0; i < a.words.length; i++) out.push(flatStart[j] + i)
+  }
+  return out
+}
+
+function paintSlips() {
+  for (const el of painted) el.classList.remove('mk', 'mk-missed', 'mk-wrong', 'mk-added', 'mk-skip', 'mk-due', 'mk-skip-first')
+  painted = []
+  const add = (f: number, ...cls: string[]) => {
+    for (const el of [flat[f], fflat[f]]) if (el) { el.classList.add(...cls); painted.push(el) }
+  }
+  for (const s of slips.values()) {
+    if (s.due) { const f = flatOf(s.at); if (f >= 0) add(f, 'mk-due'); continue }
+    if (s.kind === 'skip') { skipSpan(s.at).forEach((f, i) => (i ? add(f, 'mk', 'mk-skip') : add(f, 'mk', 'mk-skip', 'mk-skip-first'))); continue }
+    const f = flatOf(s.at)
+    if (f >= 0) add(f, 'mk', `mk-${s.kind}`)
+  }
+}
+
+function clearSlips() {
+  slips.clear()
+  paintSlips()
+  $('#slips').hidden = true
+  document.body.classList.remove('slips-open')
+}
+
+function renderSlips() {
+  const list = $('#slipsList')
+  list.innerHTML = ''
+  const items = confirmedSlips().sort((x, y) => x.at.surah - y.at.surah || x.at.ayah - y.at.ayah || x.at.word - y.at.word)
+  if (!items.length) { $('#slips').hidden = true; document.body.classList.remove('slips-open'); return }
+  for (const s of items) {
+    const li = document.createElement('li')
+    const b = document.createElement('button')
+    b.className = `slip slip-${s.kind}`
+    const f = flatOf(s.at)
+    const word = f >= 0 ? (fflat[f]?.querySelector('.ar')?.textContent ?? '') : ''
+    const where = s.kind === 'skip' ? `${s.at.surah}:${s.at.ayah}` : `${s.at.surah}:${s.at.ayah} · word ${s.at.word}`
+    b.innerHTML = `<span class="slip-ar" lang="ar" dir="rtl"></span><span class="slip-where"></span><span class="slip-kind"></span>`
+    b.querySelector('.slip-ar')!.textContent = s.kind === 'skip' ? '' : word
+    b.querySelector('.slip-where')!.textContent = where
+    b.querySelector('.slip-kind')!.textContent = KIND_LABEL[s.kind]
+    b.onclick = () => void goToSlip(s)
+    li.append(b)
+    list.append(li)
+  }
+}
+function showSlips() { renderSlips(); if (confirmedSlips().length) { $('#slips').hidden = false; document.body.classList.add('slips-open') } }
+
+async function goToSlip(s: Slip) {
+  if (mode !== 'idle') return
+  if (!(await openAt(s.at.surah, s.at.ayah, s.at.word - 1))) return
+  const f = flatOf(s.at)
+  const el = prefs.view === 'flow' ? fflat[f] : flat[f]
+  if (prefs.view === 'flow') centerOn(el, true)
+  el?.classList.remove('mk-flash'); void el?.offsetWidth; el?.classList.add('mk-flash')
+  setStatus(`${s.at.surah}:${s.at.ayah}${s.kind === 'skip' ? '' : `, word ${s.at.word}`} · ${KIND_LABEL[s.kind]}`)
+}
+$('#slipsX').onclick = () => { $('#slips').hidden = true; document.body.classList.remove('slips-open') }
+$('#slipsClear').onclick = () => { clearSlips(); setStatus('Marks cleared.') }
 
 function hideFirstNote() {
   if (!firstNote.hidden) { firstNote.hidden = true; store.set('qp.noteSeen', true) }
@@ -1170,14 +1272,7 @@ function stopPlay(byUser = false) {
   if (byUser) setStatus('Stopped.')
 }
 
-// ---------- Find my place: Tilawa locates the reader anywhere (a separate engine, separate takes) ----------
-type FP = typeof import('./findplace.ts')
-let fp: FP | null = null
-let findTake: InstanceType<FP['FindTake']> | null = null
-let pending: { surah: number; ayah: number; word: number } | null = null
-let jumping = false
-let findState = ''
-
+// ---------- when I tap Recite: follow the passage I picked, or find my place anywhere ----------
 function setSource(src: 'pick' | 'find', announce = true) {
   prefs.source = src
   store.set('qp.src', src)
@@ -1190,92 +1285,13 @@ function setSource(src: 'pick' | 'find', announce = true) {
       ? 'Find my place: tap Recite and start anywhere in the Quran. The page finds you.'
       : 'Pick a surah and ayah at the top, then tap Recite.')
   }
-  if (src === 'find') void ensureFinder().catch((e) => setStatus(fp ? fp.finderError(e) : friendly(e)))
-}
-
-async function ensureFinder() {
-  fp ??= await import('./findplace.ts')
-  if (fp.finderLoaded()) return fp
-  progress.hidden = false
-  const bar = progress.firstElementChild as HTMLElement
-  await fp.loadFinder((stage, f) => {
-    bar.style.width = `${Math.round(f * 100)}%`
-    setStatus(stage === 'warmup' ? 'Preparing Find my place…' : `Downloading Find my place (${stage}, once): ${Math.round(f * 100)}%`)
-  }).finally(() => { progress.hidden = true })
-  if (mode === 'idle' && prefs.source === 'find') setStatus('Find my place is ready. Tap Recite and start anywhere.')
-  return fp
-}
-
-function onFindState(st: string) {
-  if (st === findState) return
-  findState = st
-  live.querySelector('span')!.textContent =
-    st === 'locked' ? 'Following' : st === 'ambiguous' ? 'Narrowing down…' : st === 'acquiring' ? 'Finding your place…' : 'Listening'
-}
-
-function onFindPlace(p: { surah: number; ayah: number; word: number }) {
-  pending = p
-  if (!jumping) void jump()
-}
-
-async function jump() {
-  jumping = true
-  try {
-    while (pending && mode === 'recite') {
-      const p = pending
-      pending = null
-      const ai = ayahs.findIndex((a) => a.surah === p.surah && a.number === p.ayah)
-      if (ai >= 0) { mark(ai, p.word - 1); noteReached(); continue }
-      if (await openAt(p.surah, p.ayah, p.word - 1)) {
-        noteReached()
-        const ch = chapterById.get(p.surah)
-        setStatus(`Found you in ${ch ? ch.name : `surah ${p.surah}`}, ayah ${p.ayah}.`)
-      }
-    }
-  } catch (e) {
-    setStatus(friendly(e))
-  } finally { jumping = false }
-}
-
-async function startFind() {
-  if (mode === 'play') stopPlay()
-  hideFirstNote()
-  // the microphone has to be asked inside the tap on iOS: only possible once the module is here
-  const prepared = fp && fp.finderLoaded() ? fp.prepareMic() : null
-  setMode('recite')
-  findState = ''
-  onFindState('acquiring')
-  try {
-    const mod = await ensureFinder()
-    if (mode !== 'recite') { prepared?.release(); return }
-    const t = await mod.loadFinder(() => {})
-    findTake = new mod.FindTake(t, onFindPlace, onFindState)
-    await findTake.start(prepared)
-    setStatus('Listening… start reciting anywhere. The page will find you.')
-  } catch (e) {
-    prepared?.release()
-    findTake = null
-    setStatus(fp ? fp.finderError(e) : friendly(e))
-    if (modeNow() === 'recite') setMode('idle')
-  }
-}
-
-async function stopFind() {
-  const t = findTake
-  findTake = null
-  pending = null
-  await t?.stop()
 }
 
 $('#srcPick').onchange = () => { if (mode === 'idle') setSource('pick') }
 $('#srcFind').onchange = () => { if (mode === 'idle') setSource('find') }
 setSource(prefs.source, false)
 
-startBtn.onclick = () => {
-  if (mode === 'recite') { void stopRecite(); return }
-  if (prefs.source === 'find') void startFind()
-  else void startRecite()
-}
+startBtn.onclick = () => { void startRecite() }
 playBtn.onclick = () => { void startPlay() }
 
 // ---------- Revise: words stay hidden until the reader's place reaches them (memorization) ----------
@@ -1307,7 +1323,7 @@ setInterval(() => {
   tickAt = now
   if (document.visibilityState !== 'visible') return
   if (mode === 'play' && !audio.paused) stats.addTime('listen', sec)
-  else if (mode === 'recite' && (session || findTake)) stats.addTime('recite', sec)
+  else if (mode === 'recite' && take) stats.addTime('recite', sec)
 }, 1000)
 window.addEventListener('pagehide', () => stats.save())
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') stats.save() })
@@ -1424,35 +1440,10 @@ async function boot() {
       reciterSel.value = String(rs.some((r) => r.id === prefs.reciter) ? prefs.reciter : rs[0]?.id)
     })
     .catch(() => { reciterSel.innerHTML = '<option value="7">Mishari Rashid al-`Afasy</option>' })
-  // start the model download early, before the first tap
-  modelReady = prepareModel()
-  modelReady
-    .then(() => { if (mode === 'idle') setStatus('Ready. Tap Recite and read aloud, or Listen to a reciter.') })
-    .catch((e) => { modelReady = null; setStatus(friendly(e)) })
+  // the engine's code is small and loads now (so the first tap can open the microphone); its model waits for Recite
+  window.setTimeout(() => { void engineMod().then(warmModel).catch(() => {}) }, 1200)
+  if (!last || (last.surah === 1 && last.ayah === 1)) setStatus('Ready. Tap Recite and read aloud, or Listen to a reciter.')
   startBtn.disabled = false
-}
-
-// ---------- development only: play the model's first sample clip, no microphone ----------
-async function sampleRun() {
-  const out = $('#sample')
-  out.hidden = false
-  out.textContent = 'Sample run: loading the model…'
-  try {
-    const m = await (modelReady ??= prepareModel())
-    const clip = m.sampleClips[0]
-    const s = await m.listen({ from: clip, pace: 'fast' })
-    let text = ''
-    for await (const chunk of s.chunks) { text = chunk.decoded.text; if (chunk.decoded.isFinal) break }
-    const diag = await client!.diagnose()
-    const result = { clip: { name: clip.name, kind: clip.kind, durationMs: clip.durationMs }, heard: text, diagnose: diag }
-    out.textContent = JSON.stringify(result, null, 2)
-    out.dataset.done = '1'
-    console.log('[quranlab-sample]', result)
-  } catch (e: any) {
-    out.textContent = `Sample run failed: ${e?.code ?? ''} ${e?.message ?? e}`
-    out.dataset.done = 'error'
-    try { out.textContent += '\n' + JSON.stringify(await client?.diagnose(), null, 2) } catch {}
-  }
 }
 
 // app shell for the home-screen app (production only; it never touches models, audio, fonts or Quran.com)
@@ -1460,6 +1451,4 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => { navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {}) })
 }
 
-void boot().then(async () => {
-  if (SAMPLE_FOLLOW) { await modelReady; void startRecite() } else if (SAMPLE_MODE) void sampleRun()
-})
+void boot()

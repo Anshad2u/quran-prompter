@@ -11,6 +11,8 @@
   --done: #4fa79a;      /* words already recited */
   --accent: #ffcf5a;
   --accent-ink: #1a1408;
+  --slip: #ff8f7e;      /* a mistake mark: soft coral */
+  --slip-soft: #ff8f7e40;
   --col: 820px;
   --quran-size: 52px;   /* flowing view text size */          /* reading column on wide screens */
   --sat: env(safe-area-inset-top, 0px);
@@ -207,7 +209,6 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 28px; }
 .about .warn { color: #c9c2b3; }
 .pill { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 10px 18px; margin: 4px 0 6px; }
 
-.sample { white-space: pre-wrap; font-size: 12px; color: var(--muted); background: var(--panel); padding: 12px; border-radius: 12px; }
 
 @media (min-width: 700px) {
   /* wide screens: the bar floats as a rounded panel over a centred reading column */
@@ -294,3 +295,47 @@ body.view-flow .first-note { margin-top: 0; }
 .reset { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13.5px; color: var(--muted); }
 .reset span { flex: 1 1 100%; }
 .pill.danger { border-color: #5a2a25; color: #f0a59a; }
+
+/* ---------- mistake marks (only what Tilawa confirmed; a word still owed is a faint dotted hint) ---------- */
+.w.mk, .w.mk-due { position: relative; }
+.frame .w.mk-missed { outline: 1.5px solid var(--slip); outline-offset: -1px; border-radius: 6px; }
+.frame .w.mk-wrong { box-shadow: inset 0 -3px 0 var(--slip); border-radius: 0; }
+.frame .w.mk-skip { background: linear-gradient(transparent 80%, var(--slip-soft) 80%, var(--slip-soft) 94%, transparent 94%); }
+.frame .w.mk-due { background-image: radial-gradient(circle, #ff8f7e88 1px, transparent 1.4px); background-size: 5px 4px; background-repeat: repeat-x; background-position: 0 100%; }
+.flow .w.mk-missed .ar { outline: 2px solid var(--slip); outline-offset: 1px; }
+.flow .w.mk-wrong .ar { box-shadow: inset 0 -.09em 0 var(--slip); border-radius: 0; }
+.flow .w.mk-skip .ar { background: var(--slip-soft); border-radius: .12em; }
+.flow .w.mk-due .ar { background-image: radial-gradient(circle, #ff8f7e88 1.5px, transparent 2px); background-size: 7px 5px; background-repeat: repeat-x; background-position: 0 92%; }
+.w.mk-added::before { content: ""; position: absolute; top: 50%; right: -.16em; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; background: var(--slip); transform: translateX(50%); pointer-events: none; }
+.flow .w.mk-added::before { top: .95em; width: 9px; height: 9px; margin-top: -4.5px; }
+.w.mk-missed::after, .w.mk-skip-first::after, .w.mk-wrong::after, .w.mk-added::after {
+  position: absolute; left: 50%; top: 0; transform: translate(-50%, -55%); direction: ltr; white-space: nowrap; pointer-events: none;
+  font: 600 10px/1.2 system-ui, sans-serif; letter-spacing: .02em; color: #1d0d0a; background: var(--slip); border-radius: 6px; padding: 1px 5px; }
+.w.mk-missed::after { content: "missed"; }
+.w.mk-skip-first::after { content: "skipped"; }
+.w.mk-wrong::after { content: "different"; background: transparent; color: var(--slip); padding: 0; transform: translate(-50%, -70%); }
+.w.mk-added::after { content: "extra"; background: transparent; color: var(--slip); padding: 0; left: auto; right: -.16em; transform: translate(50%, -70%); }
+.flow .w.mk-missed::after, .flow .w.mk-skip-first::after, .flow .w.mk-wrong::after, .flow .w.mk-added::after { font-size: 12px; transform: translate(-50%, -20%); }
+.flow .w.mk-added::after { transform: translate(50%, -20%); }
+/* in Revise a marked word shows, so the reader sees the word that was meant */
+.frame .memo .w.mk:not(.done):not(.now):not(.hl), .frame.memo .w.mk:not(.done):not(.now):not(.hl) { color: var(--text); }
+.flow.memo .w.mk:not(.done):not(.now):not(.hl) .ar { color: var(--text); }
+.flow.memo .w.mk:not(.done):not(.now):not(.hl) .tr { visibility: visible; }
+.w.mk-flash { animation: mkFlash 1.4s ease-out 1; }
+@keyframes mkFlash { 0%, 40% { text-shadow: 0 0 .6em var(--slip); color: var(--slip); } }
+@media (prefers-reduced-motion: reduce) { .w.mk-flash { animation: none; } }
+
+/* the list after Stop */
+.slips { position: fixed; z-index: 19; left: 50%; transform: translateX(-50%); bottom: calc(92px + var(--sab)); width: calc(100% - 20px); max-width: 420px; max-height: min(40vh, 320px); display: flex; flex-direction: column;
+  background: rgba(14,17,19,.97); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 12px 40px #000c; }
+.slips-head { display: flex; align-items: center; gap: 8px; padding: 8px 6px 4px 14px; }
+.slips-head h2 { flex: 1; margin: 0; font-size: 14px; font-weight: 650; color: var(--text); }
+.pill.small { padding: 6px 12px; margin: 0; font-size: 13px; color: var(--muted); }
+.slips-list { list-style: none; margin: 0; padding: 0 8px 8px; overflow-y: auto; }
+.slip { width: 100%; display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; text-align: left; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); padding: 8px 6px; }
+.slips-list li:first-child .slip { border-top: 0; }
+.slip:hover { background: var(--panel); border-radius: 10px; }
+.slip-ar { order: 3; font-family: "UthmanicHafs", serif; font-size: 22px; line-height: 1.4; color: var(--text); }
+.slip-where { order: 1; font-size: 13px; color: var(--muted); }
+.slip-kind { order: 2; font-size: 12px; color: var(--slip); border: 1px solid #ff8f7e55; border-radius: 999px; padding: 2px 8px; }
+@media (min-width: 700px) { .slips { bottom: calc(112px + var(--sab)); } }
