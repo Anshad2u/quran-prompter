@@ -21,10 +21,12 @@ import { reachedEnd, SILENCE_END, SPEECH_DB } from './takeend.ts'
 import * as cards from './cards.ts'
 import type { DCard, Grade, Span, Ref } from './cards.ts'
 import * as store from './slips.ts'
+import { TurnPill, sound, unlockSound, settings } from './cues.ts'
+import { timed } from './timing.ts'
 
 export interface DailyDeps {
   chapter(n: number): Chapter | undefined
-  reciter(): number
+  reciter(): number | string
   loadModel(): Promise<Tilawa>
   status(text: string): void
   shown(open: boolean): void
@@ -103,8 +105,8 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
   <div class="lr-top">
     <button id="dyX" class="iconbtn small" aria-label="Stop Daily">✕</button>
     <div class="lr-where"><b id="dyTitle"></b><small id="dySub"></small></div>
-    <span id="dyMic" class="lr-mic" data-on="0" aria-live="polite"><i></i><span>Mic off</span></span>
   </div>
+  <div id="dyTurnBox" class="turn-box"></div>
   <p id="dyKind" class="dy-kind"></p>
   <p id="dyQ" class="dy-q"></p>
   <div id="dyPrompt" class="dy-prompt" dir="rtl" lang="ar"></div>
@@ -132,7 +134,9 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
 </div>`
   root.insertBefore(el, root.querySelector('.page-foot'))
   const q = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!
-  const micEl = q('#dyMic')
+  const pill = new TurnPill()
+  pill.el.id = 'dyTurn'
+  q('#dyTurnBox').append(pill.el)
   const ansEl = q('#dyAns'), ans2El = q('#dyAns2'), promptEl = q('#dyPrompt'), sayEl = q('#dySay')
   const la = new Audio()
   la.preload = 'auto'
@@ -148,7 +152,7 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
   const name = (s: number) => deps.chapter(s)?.name ?? `Surah ${s}`
   const where = (sp: Span) => `${name(sp.surah)} ${sp.from.ayah}${sp.to.ayah !== sp.from.ayah ? `–${sp.to.ayah}` : ''}`
   function say(t: string) { sayEl.textContent = t }
-  function setMic(on: boolean) { micEl.dataset.on = on ? '1' : '0'; micEl.querySelector('span')!.textContent = on ? 'Mic on · your turn' : 'Mic off' }
+  function setMic(on: boolean) { el.dataset.mic = on ? '1' : '0' }
   function setPhase(p: string) { el.dataset.phase = p }
 
   // ---------- home ----------
@@ -257,12 +261,16 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
     activity = 'listen'
     setMic(false)
     setPhase('cue')
+    void pill.set('listen')
     try {
       const map = await audioFor(sp.surah)
       for (let ay = sp.from.ayah; ay <= sp.to.ayah; ay++) {
         guard()
-        const info = map.get(`${sp.surah}:${ay}`)
-        if (!info) throw new Error(`No audio for ${sp.surah}:${ay} from this reciter.`)
+        const raw = map.get(`${sp.surah}:${ay}`)
+        if (!raw) throw new Error(`No audio for ${sp.surah}:${ay} from this reciter.`)
+        // reciters without word timings: aligned with Tilawa (loaded for Daily anyway), or estimated
+        const info = raw.approx ? await timed(raw, tilawa ?? await ensureModel().catch(() => null)) : raw
+        guard()
         const n = (await loadAyahWords(sp.surah, ay)).length
         const fw = ay === sp.from.ayah ? sp.from.word : 1
         const lw = ay === sp.to.ayah ? sp.to.word : n
@@ -317,10 +325,12 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
   let tilawa: Tilawa | null = null
   async function ensureModel() {
     if (tilawa) return tilawa
+    const before = sayEl.textContent ?? ''
     say('Opening the recitation model…')
     // one retry: a dropped connection while the engine's runtime files load should not end the session
     try { tilawa = await deps.loadModel() } catch { await sleep(1500); tilawa = await deps.loadModel() }
     deps.status('')
+    say(before)
     return tilawa
   }
   async function maxMsFor(sp: Span) {
@@ -356,8 +366,13 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
     const off = s.subscribe((e) => {
       if (e.type === 'checker') {
         if (!inSpan(sp, e.location) || !KIND[e.errorClass]) return
-        if (e.state === 'confirmed') { confirmed.set(e.id, e); wordEl(box, e.location.surah, e.location.ayah, e.location.word)?.classList.add('rv', 'mk', `mk-${KIND[e.errorClass]}`) }
-        else if (e.state === 'resolved' || e.state === 'uncertain') { if (confirmed.delete(e.id)) wordEl(box, e.location.surah, e.location.ayah, e.location.word)?.classList.remove('rv', 'mk', 'mk-missed', 'mk-different', 'mk-extra', 'mk-skipped') }
+        const we = wordEl(box, e.location.surah, e.location.ayah, e.location.word)
+        // strictness (Settings): Relaxed = confirmed only; Normal = a faint hint on a suspected word; Strict = suspected
+        // words marked at once in a light colour. The grade still comes from confirmed marks only.
+        if (e.state === 'suspected') { const st = settings.strict; if (st !== 'relaxed') we?.classList.add(st === 'strict' ? 'sus' : 'sus-faint'); return }
+        we?.classList.remove('sus', 'sus-faint')
+        if (e.state === 'confirmed') { const fresh = !confirmed.has(e.id); confirmed.set(e.id, e); we?.classList.add('rv', 'mk', `mk-${KIND[e.errorClass]}`); if (fresh) void sound('beep') }
+        else if (e.state === 'resolved' || e.state === 'uncertain') { if (confirmed.delete(e.id)) we?.classList.remove('rv', 'mk', 'mk-missed', 'mk-different', 'mk-extra', 'mk-skipped') }
         return
       }
       if (e.type !== 'position') return
@@ -378,6 +393,9 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
       }
       if (!reachedAt && cmp(furthest, sp.to) >= 0) reachedAt = performance.now()
     })
+    // whose turn: the chime plays before the microphone opens (never part of the take or its latency)
+    await pill.set('turn')
+    guard()
     turn++
     el.dataset.turn = String(turn)
     setPhase('take')
@@ -412,6 +430,7 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
     } catch (e) { cleanup(); offAudio(); off(); s.dispose(); throw e }
     cleanup()
     setPhase('judging')
+    void pill.set('wait')
     try { await Promise.race([s.end(), new Promise((r) => setTimeout(r, 6000))]) } catch { /* ended */ }
     offAudio(); off(); s.dispose()
     const tr = trackMs as number | null
@@ -452,7 +471,7 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
       await drawWords(box, sd.answer, 'lw')
       box.className = `lr-step lv-memory dy-ans${box.querySelectorAll('[data-k]').length > 8 ? ' long' : ''}`
       if (sd.prompt) { say('Listen to the cue…'); await playCue(sd.prompt) }
-      else { say('Get ready…'); await sleep(900) }
+      else { say('Get ready…'); void pill.set('wait'); await sleep(900) }
       say('Your turn: carry on reciting.')
       const out = await take(sd.answer, box)
       outs.push(out)
@@ -502,6 +521,7 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
     el.dataset.lat = v.lat === null ? '' : String(Math.round(v.lat))
     const btns = [...el.querySelectorAll<HTMLButtonElement>('.dy-g')]
     btns.forEach((b) => b.classList.toggle('on', Number(b.dataset.g) === v.g))
+    void pill.set(v.g === 1 ? 'slip' : 'pass', v.g === 1 ? 'Not yet' : 'Remembered')
     return new Promise((resolve, reject) => {
       let left = AUTO_NEXT
       const tick = () => { q('#dyNext').textContent = `Next (${left})`; if (left-- <= 0) finish(v.g) }
@@ -539,6 +559,7 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
     await drawWords(ansEl, sp, 'lw')
     ansEl.className = 'lr-step lv-memory dy-ans xl'
     say('Get ready…')
+    void pill.set('wait')
     await sleep(900)
     say('Your turn: recite the page.')
     const out = await take(sp, ansEl)
@@ -561,6 +582,7 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
     if (running) return
     let m: OpenMic
     try { m = new OpenMic() } catch (e) { q('#dyPlan').textContent = (e as Error).message; return }
+    unlockSound()
     mic = m
     running = true
     why = null
@@ -619,6 +641,7 @@ export function initDaily(root: HTMLElement, deps: DailyDeps) {
     mic?.close(); mic = null
     running = false; activity = null; why = null
     hooks.clear()
+    void pill.set('off')
     deps.running(false)
     deps.changed()
   }

@@ -12,6 +12,9 @@ import * as slipStore from './slips.ts'
 import { initLearn } from './learn.ts'
 import { initDaily } from './daily.ts'
 import * as cards from './cards.ts'
+import { EVERYAYAH, isEveryAyah, reciterName } from './reciters.ts'
+import { timed } from './timing.ts'
+import { settings as cueSet, TurnPill, sound, unlockSound, PACES, PACE_NAME, type Pace, type Strictness } from './cues.ts'
 
 // Tilawa (src/engine.ts) hears the recitation on this device and says where the reader is, and which words it
 // thinks were missed, changed, added or skipped. The page lights the reader's place and marks only the mistakes
@@ -35,7 +38,7 @@ const prefs = {
   translation: store.bool('qp.tl', false),
   translationId: store.num('qp.tlId', 20),
   memorize: store.bool('qp.memo', false),
-  reciter: store.num('qp.reciter', 7),
+  reciter: localStorage.getItem('qp.reciter') || '7', // Quran.com id ("7") or "ea:<everyayah subfolder>" (src/reciters.ts)
   // 'page': the 15-line mushaf page; 'flow': ayah by ayah in large text with inline translation
   view: (localStorage.getItem('qp.view') === 'flow' ? 'flow' : 'page') as 'page' | 'flow',
   size: store.num('qp.size', innerWidth < 520 ? 40 : 52), // flowing view text size, px
@@ -75,6 +78,7 @@ $('#app').innerHTML = `
       <span class="where-main"><b id="whereName">Loading…</b>${ICON.chevron}</span>
       <span id="whereSub" class="where-sub">Quran Prompter</span>
     </button>
+    <span id="modeTitle" class="mode-title" aria-hidden="true"></span>
     <button id="statsBtn" class="iconbtn" aria-haspopup="dialog" aria-controls="statsSheet" aria-label="Practice stats" title="Practice stats">${ICON.chart}</button>
     <button id="moreBtn" class="iconbtn" aria-haspopup="dialog" aria-controls="settingsSheet" aria-label="Settings" title="Settings">${ICON.gear.replace('width="26" height="26"', 'width="24" height="24"')}</button>
   </div>
@@ -172,6 +176,25 @@ $('#app').innerHTML = `
     </div>
     <label class="field"><span>Translation</span><select id="tlId">${TRANSLATIONS.map((t) => `<option value="${t.id}">${t.name}</option>`).join('')}</select></label>
     <label class="field"><span>Reciter for Listen (also Learn and Daily cues)</span><select id="reciter"><option value="7">Loading…</option></select></label>
+    <p class="hint-note" id="reciterNote">Word-timed reciters light each word with Quran.com's own timings. The others have no word timings: the app works them out on this device, so the lit word can run a little early or late.</p>
+    <div class="seg-group" role="radiogroup" aria-labelledby="paceTitle">
+      <h3 id="paceTitle">Learning pace</h3>
+      <div class="segs three">
+        ${(['gentle', 'standard', 'fast'] as Pace[]).map((k) => `<label class="segopt"><input type="radio" name="pace" value="${k}" id="pace_${k}"><span>${PACE_NAME[k]}<small>${k === 'gentle' ? 'listen ×5 · 3 takes' : k === 'standard' ? 'listen ×3 · 2 takes' : 'listen ×1 · 1 take'}</small></span></label>`).join('')}
+      </div>
+      <p class="hint-note" id="paceNote"></p>
+    </div>
+    <div class="choice" role="radiogroup" aria-labelledby="strictTitle">
+      <h3 id="strictTitle">Mistake marks</h3>
+      <label class="opt"><input type="radio" name="strict" value="relaxed" id="strict_relaxed"><span><b>Relaxed</b><small>Only marks the model is sure of.</small></span></label>
+      <label class="opt"><input type="radio" name="strict" value="normal" id="strict_normal"><span><b>Normal</b><small>Sure marks, plus a faint dotted hint where it suspects a slip.</small></span></label>
+      <label class="opt"><input type="radio" name="strict" value="strict" id="strict_strict"><span><b>Strict</b><small>Suspected slips show at once in a light colour; sure ones turn coral.</small></span></label>
+      <p class="hint-note">A sure mark waits a moment (until the next word or so is heard) so that a pause or a self-correction is not marked by mistake. Strict shows the early guess straight away, so some light marks will disappear again.</p>
+    </div>
+    <div class="toggles">
+      <label class="toggle"><span>Sounds<small>a soft chime when it is your turn, and a gentle tone after each try</small></span><input id="sounds" type="checkbox" role="switch"></label>
+      <label class="toggle"><span>Beep on a mistake<small>a short soft beep when a mark is sure</small></span><input id="beep" type="checkbox" role="switch"></label>
+    </div>
     <div class="daily-set">
       <h3>Daily</h3>
       <label class="field"><span>Desired retention <output id="dRetOut"></output></span><input id="dRet" type="range" min="0.80" max="0.95" step="0.01"></label>
@@ -191,7 +214,7 @@ $('#app').innerHTML = `
       <p id="installHint">iPhone or iPad: tap Share, then Add to Home Screen. Android: open the browser menu and choose Install app.</p>
       <button id="installBtn" class="pill" hidden>Install app</button>
       <h3>Credits</h3>
-      <p>Text, page layout, translation, reciters and audio timing from Quran.com. Quran fonts provided by <a href="https://quran.foundation/" target="_blank" rel="noopener">Quran Foundation</a> (King Fahd Complex QCF V2). Listening, following and mistake marks: <a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa (tilawa.dev)</a>, on this device; models <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (trained on Tarteel's tlog, CC BY 4.0, and other open data), code MIT. Daily review scheduling: <a href="https://github.com/open-spaced-repetition/ts-fsrs" target="_blank" rel="noopener">ts-fsrs</a> (FSRS, Open Spaced Repetition), MIT.</p>
+      <p>Text, page layout, translation, word-timed reciters and audio timing from Quran.com. More reciters: per-ayah audio from <a href="https://everyayah.com" target="_blank" rel="noopener">everyayah.com</a> (word timing worked out on this device). Quran fonts provided by <a href="https://quran.foundation/" target="_blank" rel="noopener">Quran Foundation</a> (King Fahd Complex QCF V2). Listening, following and mistake marks: <a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa (tilawa.dev)</a>, on this device; models <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (trained on Tarteel's tlog, CC BY 4.0, and other open data), code MIT. Daily review scheduling: <a href="https://github.com/open-spaced-repetition/ts-fsrs" target="_blank" rel="noopener">ts-fsrs</a> (FSRS, Open Spaced Repetition), MIT.</p>
     </div>
   </div>
 </section>
@@ -287,7 +310,24 @@ tlIdSel.onchange = () => {
   void updateAux(); void fillFlowTl()
 }
 sizeInput.oninput = () => { prefs.size = Number(sizeInput.value); store.set('qp.size', prefs.size); applyPrefs(); recenter() }
-reciterSel.onchange = () => { prefs.reciter = Number(reciterSel.value); store.set('qp.reciter', prefs.reciter) }
+reciterSel.onchange = () => { prefs.reciter = reciterSel.value; store.set('qp.reciter', prefs.reciter) }
+{
+  // Learning pace, strictness and sounds (src/cues.ts)
+  const paceNote = () => {
+    const p = PACES[cueSet.pace]
+    $('#paceNote').textContent = `${PACE_NAME[cueSet.pace]}: each step plays ${p.listens === 1 ? 'once' : `${p.listens} times`}; ${p.single} clean take${p.single > 1 ? 's' : ''} per level, ${p.pair} for a pair, ${p.cum} for the run from the start; ${p.hints ? 'with a first-letters level' : 'no first-letters level'}; ${Number.isFinite(p.maxWords) ? `long ayahs split at pause marks into steps of up to about ${p.maxWords} words` : 'whole ayahs'}.`
+  }
+  const showPace = () => { ($(`#pace_${cueSet.pace}`) as HTMLInputElement).checked = true; paceNote() }
+  showPace()
+  for (const k of ['gentle', 'standard', 'fast'] as Pace[]) $(`#pace_${k}`).onchange = () => { cueSet.pace = k; paceNote(); learn.refresh() }
+  ;($(`#strict_${cueSet.strict}`) as HTMLInputElement).checked = true
+  for (const k of ['relaxed', 'normal', 'strict'] as Strictness[]) $(`#strict_${k}`).onchange = () => { cueSet.strict = k; paintSlips() }
+  const snd = $<HTMLInputElement>('#sounds'), bp = $<HTMLInputElement>('#beep')
+  snd.checked = cueSet.sounds; bp.checked = cueSet.beep
+  snd.onchange = () => { cueSet.sounds = snd.checked; unlockSound(); if (snd.checked) void sound('turn') }
+  bp.onchange = () => { cueSet.beep = bp.checked; unlockSound(); if (bp.checked) void sound('beep') }
+  ;(window as any).__showPace = showPace
+}
 {
   const ret = $<HTMLInputElement>('#dRet'), mins = $<HTMLInputElement>('#dMin'), max = $<HTMLInputElement>('#dMax'), nw = $<HTMLInputElement>('#dNew')
   const show = () => { ret.value = String(cards.settings.retention); $('#dRetOut').textContent = `${Math.round(cards.settings.retention * 100)}%`; mins.value = String(cards.settings.minutes); max.value = String(cards.settings.reviews); nw.value = String(cards.settings.newPerDay) }
@@ -872,8 +912,14 @@ function scheduleHide(ms = 2500) {
 }
 function showChrome(ms = 4000) { document.body.classList.remove('chrome-hidden'); if (mode !== 'idle') scheduleHide(ms) }
 
+// whose turn (src/cues.ts): Listen = headphones, mic muted; Recite = your turn (no chime here: the microphone is
+// already open, and a tone must not be heard as recitation)
+const mainPill = new TurnPill('turn-float')
+mainPill.el.id = 'mainTurn'
+$('#app').append(mainPill.el)
 function setMode(m: Mode) {
   mode = m
+  void mainPill.set(m === 'play' ? 'listen' : m === 'recite' ? 'wait' : 'off', m === 'recite' ? 'Wait' : undefined, true)
   document.body.classList.toggle('active', m !== 'idle')
   live.dataset.mode = m
   live.querySelector('span')!.textContent = m === 'recite' ? 'Listening' : m === 'play' ? 'Playing' : ''
@@ -1005,6 +1051,7 @@ async function openTake(prepared: engine.Prepared | null) {
   onTakeState('acquiring')
   try { await tk.start(prepared) } catch (e) { if (take === tk) take = null; void tk.stop(); throw e }
   if (take !== tk || modeNow() !== 'recite') { void tk.stop(); return }
+  void mainPill.set('turn', undefined, true)
   setStatus(passage
     ? `Listening… recite ${surahName(passage.surah)} from ayah ${passage.fromAyah}.`
     : 'Listening… start reciting anywhere. The page will find you.')
@@ -1151,6 +1198,8 @@ async function jump() {
 
 // ---------- mistake marks: only what Tilawa confirmed (or an omission it says is still owed) ----------
 type SlipKind = 'missed' | 'wrong' | 'added' | 'skip'
+// due: a suspected mark shown before Tilawa is sure (Settings, Mistake marks): Normal = a faint dotted hint,
+// Strict = the mark itself in a light colour; Relaxed shows none. Only confirmed marks are listed or stored.
 interface Slip { id: string; kind: SlipKind; at: engine.WordRef; due: boolean }
 const slips = new Map<string, Slip>()
 let painted: HTMLElement[] = []
@@ -1160,8 +1209,8 @@ const KIND_LABEL: Record<SlipKind, string> = { missed: 'missed', wrong: 'differe
 function onChecker(e: engine.CheckerEvent) {
   const kind = KIND[e.errorClass]
   if (!kind) return
-  if (e.state === 'confirmed') slips.set(e.id, { id: e.id, kind, at: e.location, due: false })
-  else if (e.state === 'suspected' && e.due) { if (!slips.has(e.id)) slips.set(e.id, { id: e.id, kind, at: e.location, due: true }) }
+  if (e.state === 'confirmed') { const was = slips.get(e.id); slips.set(e.id, { id: e.id, kind, at: e.location, due: false }); if (!was || was.due) void sound('beep') }
+  else if (e.state === 'suspected') { if (cueSet.strict === 'relaxed') return; if (!slips.has(e.id)) slips.set(e.id, { id: e.id, kind, at: e.location, due: true }) }
   else if (e.state === 'resolved' || e.state === 'uncertain') { if (!slips.delete(e.id)) return }
   else return
   paintSlips()
@@ -1204,13 +1253,19 @@ function skipSpan(w: engine.WordRef): number[] {
 }
 
 function paintSlips() {
-  for (const el of painted) el.classList.remove('mk', 'mk-missed', 'mk-wrong', 'mk-added', 'mk-skip', 'mk-due', 'mk-skip-first')
+  for (const el of painted) el.classList.remove('mk', 'mk-missed', 'mk-wrong', 'mk-added', 'mk-skip', 'mk-due', 'mk-skip-first', 'mk-sus')
   painted = []
   const add = (f: number, ...cls: string[]) => {
     for (const el of [flat[f], fflat[f]]) if (el) { el.classList.add(...cls); painted.push(el) }
   }
   for (const s of slips.values()) {
-    if (s.due) { const f = flatOf(s.at); if (f >= 0) add(f, 'mk-due'); continue }
+    if (s.due) {
+      const st = cueSet.strict
+      if (st === 'relaxed') continue
+      const f = flatOf(s.at)
+      if (f >= 0) { if (st === 'strict') add(f, 'mk-sus', `mk-${s.kind === 'skip' ? 'missed' : s.kind}`); else add(f, 'mk-due') }
+      continue
+    }
     if (s.kind === 'skip') { skipSpan(s.at).forEach((f, i) => (i ? add(f, 'mk', 'mk-skip') : add(f, 'mk', 'mk-skip', 'mk-skip-first'))); continue }
     const f = flatOf(s.at)
     if (f >= 0) add(f, 'mk', `mk-${s.kind}`)
@@ -1264,6 +1319,17 @@ function hideFirstNote() {
 }
 
 // ---------- Listen: a reciter plays the ayahs, the words light up with the audio ----------
+// Reciters without word timings (everyayah.com): the ayah's timings are aligned with Tilawa when the model is already
+// loaded on this device, or estimated (src/timing.ts); never a download just for Listen.
+let quranComReciters: { id: number; name: string }[] = []
+// Listen never waits for an alignment: it starts on the quick estimate (or a saved alignment) and, when the model is
+// loaded, aligns in the background; `info.words` is updated in place, so the lit word follows the better timings.
+async function withTimings(info: AyahAudio): Promise<AyahAudio> {
+  if (!info.approx) return info
+  const m = eng?.loadedEngine() ?? null
+  if (m) void timed(info, m)
+  return info.words.length ? info : timed(info, null)
+}
 const audioMaps = new Map<string, Promise<Map<string, AyahAudio>>>()
 let audioRun = -1
 let playIdx = -1
@@ -1289,8 +1355,8 @@ async function startPlay() {
     setStatus('Loading the recitation…')
     await audioFor(ayahs[start].surah)
     if (modeNow() !== 'play') return
-    const reciter = reciterSel.selectedOptions[0]?.textContent ?? 'the reciter'
-    setStatus(`Playing ${reciter}. Tap Stop to end.`)
+    const reciter = reciterName(prefs.reciter, quranComReciters)
+    setStatus(`Playing ${reciter}${isEveryAyah(prefs.reciter) ? ' (approximate word timing)' : ''}. Tap Stop to end.`)
     await playAyah(start)
   } catch (e) {
     setStatus(friendly(e))
@@ -1305,14 +1371,16 @@ async function playAyah(i: number) {
   const ay = ayahs[i]
   const map = await audioFor(ay.surah)
   if (mode !== 'play') return
-  const info = map.get(ay.key)
-  if (!info) { setStatus(`No audio for ${ay.key} from this reciter.`); stopPlay(); return }
+  const raw = map.get(ay.key)
+  if (!raw) { setStatus(`No audio for ${ay.key} from this reciter.`); stopPlay(); return }
+  const info = await withTimings(raw)
+  if (mode !== 'play') return
   playIdx = i
   audioRun = run.version
   stats.practised(ay.surah)
   audio.src = info.url
   const nx = ayahs[i + 1]
-  if (nx) void audioFor(nx.surah).then((m2) => { const n2 = m2.get(nx.key); if (n2) nextAudio.src = n2.url }).catch(() => {})
+  if (nx) void audioFor(nx.surah).then((m2) => { const n2 = m2.get(nx.key); if (n2) { nextAudio.src = n2.url; void withTimings(n2) } }).catch(() => {})
   mark(i, info.words.length ? info.words[0].word : -1)
   await audio.play()
   cancelAnimationFrame(playRaf)
@@ -1382,6 +1450,7 @@ const learn = initLearn($('#app'), {
   beforeOpen: async () => { if (mode === 'play') stopPlay(); else if (mode === 'recite') await stopRecite() },
   shown: (on) => {
     document.body.classList.toggle('learn-open', on)
+    $('#modeTitle').textContent = on ? 'Learn' : ''
     learnBtn.classList.toggle('on', on)
     learnBtn.setAttribute('aria-pressed', String(on))
     if (!on) { fit(); if (prefs.view === 'flow') recenter() }
@@ -1393,6 +1462,7 @@ const learn = initLearn($('#app'), {
   },
   openDaily: () => { void openDaily() },
   dueDaily: () => cards.dueCount(),
+  paceChanged: () => (window as any).__showPace?.(),
 })
 learnBtn.onclick = async () => {
   if (learn.open) { learn.hide(); setStatus(''); return }
@@ -1413,6 +1483,7 @@ const daily = initDaily($('#app'), {
   status: setStatus,
   shown: (on) => {
     document.body.classList.toggle('learn-open', on)
+    $('#modeTitle').textContent = on ? 'Daily' : ''
     dailyBtn.classList.toggle('on', on)
     dailyBtn.setAttribute('aria-pressed', String(on))
     if (!on) { fit(); if (prefs.view === 'flow') recenter() }
@@ -1612,12 +1683,16 @@ async function boot() {
     setStatus(`${(e as Error).message}. Check your connection and reload.`)
   }
   fit()
-  loadReciters()
-    .then((rs) => {
-      reciterSel.innerHTML = rs.map((r) => `<option value="${r.id}">${r.name}</option>`).join('')
-      reciterSel.value = String(rs.some((r) => r.id === prefs.reciter) ? prefs.reciter : rs[0]?.id)
-    })
-    .catch(() => { reciterSel.innerHTML = '<option value="7">Mishari Rashid al-`Afasy</option>' })
+  // the picker: Quran.com's word-timed reciters first (preferred), then everyayah.com's (approximate timing)
+  const fillReciters = (rs: { id: number; name: string }[]) => {
+    quranComReciters = rs
+    const esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+    reciterSel.innerHTML = `<optgroup label="Word-timed">${rs.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</optgroup>`
+      + `<optgroup label="More reciters (approximate timing)">${EVERYAYAH.map(([sub, name]) => `<option value="ea:${esc(sub)}">${esc(name)} · approximate timing</option>`).join('')}</optgroup>`
+    const ok = [...reciterSel.options].some((o) => o.value === prefs.reciter)
+    reciterSel.value = ok ? prefs.reciter : String(rs[0]?.id ?? 7)
+  }
+  loadReciters().then(fillReciters).catch(() => fillReciters([{ id: 7, name: 'Mishari Rashid al-`Afasy' }]))
   // the engine's code is small and loads now (so the first tap can open the microphone); its model waits for Recite
   window.setTimeout(() => { void engineMod().then(warmModel).catch(() => {}) }, 1200)
   if (!last || (last.surah === 1 && last.ayah === 1)) setStatus('Ready. Tap Recite and read aloud, or Listen to a reciter.')

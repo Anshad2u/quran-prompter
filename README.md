@@ -14,12 +14,18 @@ Choose the mode in Settings ("When I tap Recite"); the line under the surah name
 
 - **Follow the passage I picked**: choose a surah and a starting ayah (or turn to a page, or tap a word), tap **Recite** and read aloud. The app follows your place across the pages to the end of the surah, then goes on with the next one.
 - **Find my place**: tap **Recite** and start anywhere in the Quran. The page finds the surah and ayah, jumps there and follows word by word.
-- **▶ Listen**: a reciter from Quran.com (Mishari al-Afasy, al-Husary, Abdul Basit and others) plays the ayahs and the words light up with the audio, using Quran.com's word timings. The microphone is never on while audio plays.
+- **▶ Listen**: a reciter plays the ayahs and the words light up with the audio. The picker has two groups: **Word-timed** (Quran.com's reciters: Mishari al-Afasy, al-Husary, Abdul Basit and others, with Quran.com's word timings; preferred) and **More reciters** from [everyayah.com](https://everyayah.com) (Ibrahim Al-Akhdar, Salah Bukhatir and about 45 others). Those have no word timings, so the app works them out on your device (it lets Tilawa follow the reciter's audio once the recitation model is loaded, otherwise it estimates them) and marks them "approximate timing". The microphone is never on while audio plays; a small **Listen** pill (headphones, mic muted) shows while the reciter plays.
 - **Revise** (bottom bar): one tap turns memorization on or off; it does not start the microphone. While it is on, words are placeholders and appear as your place reaches them; a word with a mistake mark shows so you can see the word that was meant.
 
 ## Learn
 
-**Learn** memorizes a portion step by step, hands-free. Choose a surah and an ayah range, or a page; it is split into sessions of at most 6 mushaf lines. Short ayahs are one step, very short ones are joined, and long ayahs are split only at their waqf (pause) marks. The current step shows large, the rest of the session faded. Each step goes through four levels: **Listen** (the reciter plays only that step three times, the words light up, the microphone is off), **Read** along, **Hints** (first letters only) and **Memory**. Two clean takes in a row pass a level. On a slip the word is shown, the step plays again and you try again; after three slips the step goes back one level. **I said it right**, **Skip** and **Back** are always there. After each step the ayah so far is joined from memory, and at the end the whole session is recited from memory twice.
+**Learn** memorizes a portion ayah by ayah with the progressive-part method: each new ayah alone (through the levels below), then joined to the ayah before it (the pair), then the whole run from the first ayah, hidden. On Al-Mulk 1–3: 1 → 2 → 1+2 → 3 → 2+3 → 1+2+3. In the pair and the run from the start, the first word of each ayah is shown at first and fades after a clean take. A slip in the run from the start goes back to the pair where it broke. A join that breaks (you stop at the end of an ayah) becomes a Daily Link card. The next day, Learn first asks you to recite your last portion once from memory, before anything new.
+
+**Learning pace** (Settings): **Gentle** (listen ×5, 3 clean takes per level, 3 for a pair, 2 for the run from the start, steps of up to about 6 words), **Standard** (×3, 2/2/1, up to about 10 words) and **Fast** (×1, 1/1/1, no first-letters level, whole ayahs). After a session Learn may suggest a gentler or a faster pace; it only offers, it never changes it by itself.
+
+**Turn cues**: a small pill always says whose turn it is: **Listen** (soft blue, headphones, the microphone is muted), **Your turn** (a soft chime and a gentle green pulse on the microphone), **Wait** (grey), then a gentle tone for a pass or a slip. Sounds can be turned off in Settings.
+
+The details: it works hands-free. Choose a surah and an ayah range, or a page; it is split into sessions of at most 6 mushaf lines. Short ayahs are one step, very short ones are joined, and long ayahs are split only at their waqf (pause) marks. The current step shows large, the rest of the session faded. Each step goes through four levels: **Listen** (the reciter plays only that step three times, the words light up, the microphone is off), **Read** along, **Hints** (first letters only) and **Memory**. Two clean takes in a row pass a level. On a slip the word is shown, the step plays again and you try again; after three slips the step goes back one level. **I said it right**, **Skip** and **Back** are always there. After each step the ayah so far is joined from memory, and at the end the whole session is recited from memory twice.
 
 Finished portions come back in **Daily** (below). Every confirmed slip (from Learn, Recite and Revise) is kept in this browser and becomes a Daily card. Not yet tested with children's voices.
 
@@ -37,6 +43,8 @@ Grading listens to you: a confirmed mark on the answer, no answer or not reachin
 Settings: desired retention (90% by default), the daily limit (15 minutes or 30 reviews, whichever comes first) and new cards a day (10). Everything stays in this browser. Not yet tested with children's voices.
 
 ## Mistake marks
+
+**Mistake marks** setting: **Relaxed** (only marks the model is sure of), **Normal** (sure marks plus a faint dotted hint where it suspects a slip) or **Strict** (suspected slips show at once in a light colour, sure ones turn coral). A sure mark waits a moment so a pause or a self-correction is not marked by mistake. **Beep on a mistake**: a short soft beep when a mark is sure (on by default).
 
 While you recite, Tilawa checks the words (not tajweed). Only mistakes it has confirmed are marked, gently, in both views: a missed word gets a soft coral outline and a small "missed" label, a different word a coral underline, an extra word a small dot between words, a skipped ayah a soft bar. A mark goes away if you correct yourself. After **Stop**, "Mistakes this take" lists the marks (tap one to go to the word), with **Clear marks**. No scores.
 
@@ -66,4 +74,5 @@ npm run dev
 
 - [Tilawa (tilawa.dev)](https://tilawa.dev) (`@tilawa/core`, code MIT; models CC BY 4.0, trained on Tarteel's tlog, CC BY 4.0, and other open data listed in its NOTICE): listening, following and mistake marks.
 - [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs) (MIT, Open Spaced Repetition): Daily's review scheduling (FSRS).
-- [Quran.com API](https://api-docs.quran.com/) for text, page and line layout, translations and recitations. Quran fonts provided by [Quran Foundation](https://quran.foundation/) (QCF V2 page fonts, Uthmanic Hafs, surah names), loaded from their documented font CDN.
+- [Quran.com API](https://api-docs.quran.com/) for text, page and line layout, translations and recitations.
+- [everyayah.com](https://everyayah.com) for the per-ayah audio of the "More reciters" group (word timing worked out on the device). Quran fonts provided by [Quran Foundation](https://quran.foundation/) (QCF V2 page fonts, Uthmanic Hafs, surah names), loaded from their documented font CDN.

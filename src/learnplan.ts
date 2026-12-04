@@ -35,9 +35,11 @@ export const inTarget = (t: Target, r: { surah: number; ayah: number; word: numb
   r.surah === t.surah && cmp(r, t.from) >= 0 && cmp(r, t.to) <= 0
 
 /** Pieces of one ayah, as [first, last] 1-based word numbers. */
-export function ayahPieces(a: LAyah): [number, number][] {
+export interface StepOpts { maxWords: number; joinMax: number }
+export const DEFAULT_STEPS: StepOpts = { maxWords: LONG, joinMax: JOIN_MAX }
+export function ayahPieces(a: LAyah, maxWords = LONG): [number, number][] {
   const n = a.words.length
-  if (n <= LONG) return [[1, n]]
+  if (n <= maxWords) return [[1, n]]
   const cuts: number[] = [] // a piece ends after these words
   a.words.forEach((w, i) => { if (i < n - 1 && hasWaqf(w.text)) cuts.push(i + 1) })
   const pieces: [number, number][] = []
@@ -54,22 +56,23 @@ export function ayahPieces(a: LAyah): [number, number][] {
   return pieces
 }
 
-export function planSteps(ayahs: LAyah[]): Target[] {
+export function planSteps(ayahs: LAyah[], o: StepOpts = DEFAULT_STEPS): Target[] {
+  const short = Math.min(SHORT, Math.floor(o.joinMax / 2))
   const out: Target[] = []
   for (let i = 0; i < ayahs.length; i++) {
     const a = ayahs[i]
     const n = a.words.length
     // very short ayahs: join with the following short ones
-    if (n <= SHORT) {
+    if (n <= short) {
       let j = i, total = n
-      while (j + 1 < ayahs.length && ayahs[j + 1].surah === a.surah && ayahs[j + 1].words.length <= SHORT && total + ayahs[j + 1].words.length <= JOIN_MAX) {
+      while (j + 1 < ayahs.length && ayahs[j + 1].surah === a.surah && ayahs[j + 1].words.length <= short && total + ayahs[j + 1].words.length <= o.joinMax) {
         j++; total += ayahs[j].words.length
       }
       out.push(target(a.surah, { ayah: a.ayah, word: 1 }, { ayah: ayahs[j].ayah, word: ayahs[j].words.length }))
       i = j
       continue
     }
-    for (const [f, l] of ayahPieces(a)) out.push(target(a.surah, { ayah: a.ayah, word: f }, { ayah: a.ayah, word: l }))
+    for (const [f, l] of ayahPieces(a, o.maxWords)) out.push(target(a.surah, { ayah: a.ayah, word: f }, { ayah: a.ayah, word: l }))
   }
   return out
 }
@@ -77,14 +80,14 @@ export function planSteps(ayahs: LAyah[]): Target[] {
 const linesOf = (a: LAyah) => new Set(a.words.map((w) => `${w.page}:${w.line}`))
 
 /** Cut a portion's ayahs into sessions: one surah each, at most MAX_LINES mushaf lines. */
-export function planSessions(ayahs: LAyah[], maxLines = MAX_LINES): LSession[] {
+export function planSessions(ayahs: LAyah[], maxLines = MAX_LINES, o: StepOpts = DEFAULT_STEPS): LSession[] {
   const out: LSession[] = []
   let curA: LAyah[] = []
   let lines = new Set<string>()
   const flush = () => {
     if (!curA.length) return
     const s = curA[0].surah, f = curA[0].ayah, t = curA[curA.length - 1].ayah
-    out.push({ id: `${s}:${f}-${t}`, surah: s, fromAyah: f, toAyah: t, ayahs: curA, steps: planSteps(curA), lines: lines.size })
+    out.push({ id: `${s}:${f}-${t}`, surah: s, fromAyah: f, toAyah: t, ayahs: curA, steps: planSteps(curA, o), lines: lines.size })
     curA = []; lines = new Set()
   }
   for (const a of ayahs) {
@@ -99,23 +102,56 @@ export function planSessions(ayahs: LAyah[], maxLines = MAX_LINES): LSession[] {
   return out
 }
 
-/** The tasks of one session, in order: each step; after a step that is not the first of its ayah, the chain from the
- * ayah's start through it (at an ayah's last step that chain is the whole ayah); at the end, the whole session. */
+/** Units of a session: one ayah, or a few very short ayahs joined into one step. [first, last] step index. */
+export interface Unit { from: Ref; to: Ref; steps: [number, number] }
+export function planUnits(s: LSession): Unit[] {
+  const out: Unit[] = []
+  s.steps.forEach((st, i) => {
+    if (st.from.word === 1 || !out.length) out.push({ from: st.from, to: st.to, steps: [i, i] })
+    else { const u = out[out.length - 1]; u.to = st.to; u.steps[1] = i }
+  })
+  return out
+}
+
+/**
+ * The tasks of one session, in order (the progressive-part method). For each unit (ayah) n:
+ * - its steps through the levels; after a step that does not start its ayah, a chain from the ayah's start through
+ *   it, hidden (at the ayah's last step that chain is the whole ayah);
+ * - then the pair (n-1 + n), hidden, practising the join;
+ * - then from the second pair on, the cumulative run from the first unit through n, hidden.
+ * Al-Mulk 1-3: 1 -> 2 -> 12 -> 3 -> 23 -> 123. The last cumulative run is the whole session (with two units, the pair).
+ */
 export type Task =
   | { kind: 'step'; t: Target; index: number }
   | { kind: 'chain'; t: Target; after: number }
-  | { kind: 'session'; t: Target }
+  | { kind: 'pair'; t: Target; unit: number }
+  | { kind: 'cum'; t: Target; unit: number }
+  | { kind: 'recall'; t: Target; portion: string }
 export function planTasks(s: LSession): Task[] {
   const tasks: Task[] = []
-  s.steps.forEach((st, i) => {
-    tasks.push({ kind: 'step', t: st, index: i })
-    if (st.from.word > 1) tasks.push({ kind: 'chain', t: target(s.surah, { ayah: st.from.ayah, word: 1 }, st.to), after: i })
+  const units = planUnits(s)
+  units.forEach((u, k) => {
+    for (let i = u.steps[0]; i <= u.steps[1]; i++) {
+      const st = s.steps[i]
+      tasks.push({ kind: 'step', t: st, index: i })
+      if (st.from.word > 1) tasks.push({ kind: 'chain', t: target(s.surah, { ayah: st.from.ayah, word: 1 }, st.to), after: i })
+    }
+    if (k >= 1) tasks.push({ kind: 'pair', t: target(s.surah, units[k - 1].from, u.to), unit: k })
+    if (k >= 2) tasks.push({ kind: 'cum', t: target(s.surah, units[0].from, u.to), unit: k })
   })
-  const last = s.ayahs[s.ayahs.length - 1]
-  const whole = target(s.surah, { ayah: s.fromAyah, word: 1 }, { ayah: s.toAyah, word: last.words.length })
-  // a session of one step: that step already was the whole session
-  if (!(s.steps.length === 1 && s.steps[0].id === whole.id)) tasks.push({ kind: 'session', t: whole })
   return tasks
+}
+/** The unit a word belongs to (index), or -1. */
+export function unitOf(units: Unit[], r: Ref) { return units.findIndex((u) => cmp(r, u.from) >= 0 && cmp(r, u.to) <= 0) }
+/** Short names for a task list, for tests and the screen: "1", "2", "12", "3", "23", "123" (by unit). */
+export function taskLabel(s: LSession, t: Task) {
+  const units = planUnits(s)
+  const ix = (r: Ref) => unitOf(units, r) + 1
+  if (t.kind === 'step') return `step ${ix(t.t.from)}${t.t.from.word > 1 || t.t.to.word < (s.ayahs.find((a) => a.ayah === t.t.to.ayah)?.words.length ?? 0) ? `:${t.t.from.word}-${t.t.to.word}` : ''}`
+  if (t.kind === 'chain') return `chain ${ix(t.t.from)}:1-${t.t.to.word}`
+  let out = ''
+  for (let k = ix(t.t.from); k <= ix(t.t.to); k++) out += String(k)
+  return `${t.kind} ${out}`
 }
 
 /** First-letter hint of a word: its first letter with its marks (two letters when it opens with an alif + lam). */

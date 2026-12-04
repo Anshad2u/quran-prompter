@@ -1,5 +1,6 @@
 // Quran text, translations, transliteration, reciters and their audio timing all come from the public
 // Quran.com API (v4). Nothing here is written from memory: every word shown is what that API returns.
+import { isEveryAyah, everyAyahUrl } from './reciters.ts'
 const API = 'https://api.quran.com/api/v4'
 
 export interface Chapter {
@@ -22,6 +23,9 @@ export interface AyahAudio {
   key: string
   url: string
   words: { word: number; from: number; to: number }[] // word = 0-based position among the ayah's words
+  /** everyayah.com reciters: no timings from the source; src/timing.ts fills `words` ('tilawa' aligned or 'estimate'). */
+  approx?: boolean
+  timing?: 'tilawa' | 'estimate'
 }
 
 export const TRANSLATIONS = [
@@ -60,8 +64,19 @@ export async function loadReciters(): Promise<Reciter[]> {
 }
 
 /** Per-ayah audio of a whole surah for one reciter, with word timings where Quran.com has them. */
-export async function loadSurahAudio(reciter: number, surah: number): Promise<Map<string, AyahAudio>> {
+let chaptersP: Promise<Chapter[]> | null = null
+const chaptersOnce = () => { chaptersP ??= loadChapters(); chaptersP.catch(() => { chaptersP = null }); return chaptersP }
+
+export async function loadSurahAudio(reciter: number | string, surah: number): Promise<Map<string, AyahAudio>> {
   const out = new Map<string, AyahAudio>()
+  const key = String(reciter)
+  if (isEveryAyah(key)) {
+    // everyayah.com: one mp3 per ayah, no word timings (src/timing.ts aligns or estimates them)
+    const ch = (await chaptersOnce()).find((c) => c.id === surah)
+    if (!ch) throw new Error('Could not load the recitation (no such surah)')
+    for (let a = 1; a <= ch.verses; a++) out.set(`${surah}:${a}`, { key: `${surah}:${a}`, url: everyAyahUrl(key.slice(3), surah, a), words: [], approx: true })
+    return out
+  }
   for (let page = 1; ; page++) {
     const d = await get(`${API}/recitations/${reciter}/by_chapter/${surah}?fields=segments&per_page=50&page=${page}`, 'the recitation')
     for (const f of d.audio_files as any[]) {

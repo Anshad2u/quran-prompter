@@ -35,6 +35,7 @@ export interface Portion {
   stage: number // index into REVIEW_DAYS of the next interval
   due: string // local date YYYY-MM-DD of the next review
   reviews: { t: number; clean: boolean }[] // clean = no confirmed slip in the review
+  recalledAt?: number // ms epoch: Learn's next-day recall of this portion was done (v1.8)
 }
 
 // The old minimal review (1, 3, 7, 14, 30 days) of v1.6. Since v1.7 Daily mode (FSRS, src/cards.ts) schedules reviews;
@@ -109,6 +110,21 @@ export function learned(id: string, surah: number, fromAyah: number, toAyah: num
   if (p) { p.lastLearnedAt = now; p.stage = 0; p.due = addDays(REVIEW_DAYS[0]) }
   else data.portions[id] = { id, surah, fromAyah, toAyah, learnedAt: now, lastLearnedAt: now, stage: 0, due: addDays(REVIEW_DAYS[0]), reviews: [] }
   save()
+}
+/** Learn's next-day recall: the portion was recited once from memory before anything new. */
+export function recalled(id: string) {
+  const p = data.portions[id]
+  if (!p) return
+  p.recalledAt = Date.now()
+  save()
+}
+/** A portion learned before today and not yet recalled (the latest, within a week), for Learn's next-day recall. */
+export function toRecall(): Portion | null {
+  const d = new Date(); d.setHours(0, 0, 0, 0)
+  const today = d.getTime()
+  const list = Object.values(data.portions).filter((p) => p.lastLearnedAt < today && p.lastLearnedAt > today - 7 * 864e5 && (p.recalledAt ?? 0) < p.lastLearnedAt)
+  list.sort((a, b) => b.lastLearnedAt - a.lastLearnedAt)
+  return list[0] ?? null
 }
 export function reviewed(id: string, clean: boolean) {
   const p = data.portions[id]

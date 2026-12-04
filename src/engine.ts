@@ -31,6 +31,8 @@ export function loadEngine(onProgress: (stage: string, fraction: number, fromCac
 }
 
 export const engineLoaded = () => tilawa !== null
+/** The engine when it is already loaded (no download is started). */
+export const loadedEngine = () => tilawa
 
 /** Call synchronously inside the tap (iOS needs the gesture); null when there is no microphone API. */
 export function prepareMic(): Prepared | null {

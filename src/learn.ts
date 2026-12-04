@@ -1,4 +1,7 @@
 // Learn mode: memorize a portion a few lines at a time, hands-free.
+// v1.8: the progressive-part method (each ayah alone, then the pair with the ayah before, then the cumulative run
+// from the first ayah, hidden, with vanishing first-word cues), Learning pace presets (src/cues.ts), turn cues,
+// strictness of the marks, a beep on a confirmed mistake, and the next-day recall of the last portion.
 //
 // A portion (one surah's ayah range, or a mushaf page) is cut into sessions of at most MAX_LINES mushaf lines and
 // each session into steps (src/learnplan.ts). Each step goes through four levels:
@@ -20,16 +23,18 @@ import { loadPage, pageOfAyah, loadSurahAudio } from './quran.ts'
 import type { Tilawa, CheckerEvent } from './engine.ts'
 import { OpenMic } from './mic.ts'
 import {
-  planSessions, planTasks, firstLetter, inTarget, cmp,
-  type LAyah, type LWord, type LSession, type Target, type Task, type Ref,
+  planSessions, planTasks, planUnits, unitOf, taskLabel, firstLetter, inTarget, cmp, target as mkTarget,
+  type LAyah, type LWord, type LSession, type Target, type Task, type Ref, type Unit,
 } from './learnplan.ts'
+import { PACES, PACE_NAME, settings, TurnPill, sound, unlockSound, type Pace, type PaceSpec } from './cues.ts'
 import * as store from './slips.ts'
 import { REACH_WAIT, REACH_QUIET, REACH_MAX, SILENCE_END, SPEECH_DB } from './takeend.ts'
+import { timed } from './timing.ts'
 
 export interface LearnDeps {
   chapter(n: number): Chapter | undefined
   chapters(): Chapter[]
-  reciter(): number
+  reciter(): number | string
   here(): { surah: number; ayah: number; page: number }
   loadModel(): Promise<Tilawa>
   status(text: string): void
@@ -41,13 +46,13 @@ export interface LearnDeps {
   /** Reviews of learned portions are in Daily (FSRS cards) since v1.7. */
   openDaily(): void
   dueDaily(): number
+  /** The pace was changed from Learn's nudge (Settings shows it). */
+  paceChanged?(): void
 }
 
 const NOTE = "Mistake marks are automatic and can be wrong. They check words, not tajweed, and don't replace a qualified teacher."
 const KIDS = "Not yet tested with children's voices."
 const LEVELS = ['Listen', 'Read', 'Hints', 'Memory']
-const LISTENS = 3
-const NEED = 2 // clean takes in a row to pass a level
 const DROP_AFTER = 3 // slips at one level before going back one level
 type Why = 'stop' | 'skip' | 'back' | 'ok'
 class Interrupt extends Error { readonly why: Why; constructor(w: Why) { super(w); this.why = w } }
@@ -75,7 +80,8 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
   el.innerHTML = `
 <div id="lrStart" class="lr-start">
   <h2 id="lrH">Learn</h2>
-  <p class="lr-intro">Memorize a few lines at a time. Each part plays three times, then you recite it with the words, with first letters only, and from memory. It moves on by itself.</p>
+  <p class="lr-intro" id="lrIntro"></p>
+  <div id="lrNudge" class="lr-nudge" hidden><p id="lrNudgeText"></p><div class="lr-nudge-btns"><button id="lrNudgeYes" class="pill ok"></button><button id="lrNudgeNo" class="pill">Keep my pace</button></div></div>
   <div class="segs" role="radiogroup" aria-label="What to learn">
     <label class="segopt"><input type="radio" name="lrKind" value="range" id="lrKindRange" checked><span>Ayahs<small>a surah and a range</small></span></label>
     <label class="segopt"><input type="radio" name="lrKind" value="page" id="lrKindPage"><span>Page<small>one mushaf page</small></span></label>
@@ -103,8 +109,8 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
   <div class="lr-top">
     <button id="lrX" class="iconbtn small" aria-label="Stop learning">✕</button>
     <div class="lr-where"><b id="lrTitle"></b><small id="lrSub"></small></div>
-    <span id="lrMic" class="lr-mic" data-on="0" aria-live="polite"><i></i><span>Mic off</span></span>
   </div>
+  <div id="lrTurnBox" class="turn-box"></div>
   <ol id="lrLevels" class="lr-levels" aria-label="Levels">${LEVELS.map((l, i) => `<li data-l="${i}">${l}</li>`).join('')}</ol>
   <p id="lrCtx" class="lr-ctx" dir="rtl" lang="ar" aria-hidden="true"></p>
   <div id="lrStep" class="lr-step" dir="rtl" lang="ar"></div>
@@ -127,7 +133,9 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
   const stepEl = q('#lrStep')
   const ctxEl = q('#lrCtx')
   const sayEl = q('#lrSay')
-  const micEl = q('#lrMic')
+  const pill = new TurnPill()
+  pill.el.id = 'lrTurn'
+  q('#lrTurnBox').append(pill.el)
   const okBtn = q<HTMLButtonElement>('#lrOk')
   const la = new Audio()
   la.preload = 'auto'
@@ -138,14 +146,26 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
   let activity: 'listen' | 'recite' | null = null
   let turn = 0 // takes opened so far (for tests and the screen)
   const plays: { key: string; from: number; to: number }[] = [] // what Listen played (ms in each ayah's file), for tests
-  ;(window as any).__learn = { plays, el, store }
+  const order: string[] = [] // the tasks run, by unit ("step 1", "pair 12", "cum 123"), for tests
+  const takesLog: unknown[] = [] // every take (target, kind, cues shown, clean), for tests
+  let P: PaceSpec = PACES[settings.pace]
+  let paceName: Pace = settings.pace
+  ;(window as any).__learn = { plays, el, store, order, takes: takesLog, plan: (sp: LSession) => planTasks(sp).map((t) => taskLabel(sp, t)) }
 
   // ---------- start screen ----------
   function fillSurahs() {
     if (surahSel.options.length) return
     surahSel.innerHTML = deps.chapters().map((c) => `<option value="${c.id}">${c.id}. ${c.name}</option>`).join('')
   }
+  function intro() {
+    const p = PACES[settings.pace]
+    q('#lrIntro').innerHTML = ''
+    q('#lrIntro').append(`Memorize a few lines at a time, ayah by ayah: each ayah alone, then joined to the one before, then from the start. Pace: `,
+      Object.assign(document.createElement('b'), { textContent: PACE_NAME[settings.pace] }),
+      ` (listen ×${p.listens}, ${p.single} clean take${p.single > 1 ? 's' : ''} a level${p.hints ? '' : ', no hints level'}), change it in Settings. It moves on by itself.`)
+  }
   function defaults() {
+    intro()
     fillSurahs()
     const h = deps.here()
     const ch = deps.chapter(h.surah)
@@ -215,7 +235,7 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     if (typeof sp === 'string') { out.textContent = sp; return }
     out.textContent = 'Planning…'
     try {
-      const ss = planSessions(await loadPortion(sp))
+      const ss = planSessions(await loadPortion(sp), undefined, PACES[settings.pace])
       if (seq !== previewSeq) return
       const steps = ss.reduce((n, s) => n + s.steps.length, 0)
       out.textContent = ss.length
@@ -289,11 +309,9 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
   const wordEls = new Map<string, HTMLElement>() // "ayah:word" -> the big step word
   const wk = (a: number, w: number) => `${a}:${w}`
   function say(t: string) { sayEl.textContent = t }
-  function setMic(on: boolean) {
-    micEl.dataset.on = on ? '1' : '0'
-    micEl.querySelector('span')!.textContent = on ? 'Mic on · your turn' : 'Mic off'
-  }
+  function setMic(on: boolean) { el.dataset.mic = on ? '1' : '0' }
   function setLevel(level: number | null, labelText?: string) {
+    q<HTMLElement>('#lrLevels li[data-l="2"]').hidden = !P.hints
     el.dataset.level = level === null ? (labelText ?? '') : LEVELS[level].toLowerCase()
     q('#lrLevels').querySelectorAll('li').forEach((li) => {
       const l = Number(li.dataset.l)
@@ -355,7 +373,30 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     e.textContent = String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)])
     return e
   }
-  function clearWordState() { for (const e of wordEls.values()) e.classList.remove('now', 'done', 'rv', 'mk', 'mk-missed', 'mk-different', 'mk-extra', 'mk-skipped', 'lit') }
+  function clearWordState() { for (const e of wordEls.values()) e.classList.remove('now', 'done', 'rv', 'mk', 'mk-missed', 'mk-different', 'mk-extra', 'mk-skipped', 'lit', 'sus', 'sus-faint') }
+
+  // vanishing first-word cues (pair and cumulative takes): the first word of each ayah shows at first and fades after
+  // a clean take; a slip at an ayah brings its cue back. Kept for the whole session (ayah numbers whose cue faded).
+  let cueFaded = new Set<number>()
+  function applyCues(t: Target) {
+    const shown: number[] = []
+    for (let a = t.from.ayah; a <= t.to.ayah; a++) {
+      const e = wordEls.get(wk(a, 1))
+      if (!e || (a === t.from.ayah && t.from.word > 1)) continue
+      e.classList.remove('cue', 'cue-fade')
+      if (!cueFaded.has(a)) { e.classList.add('cue'); shown.push(a) }
+    }
+    el.dataset.cues = shown.join(',')
+    return shown
+  }
+  function fadeCues(t: Target) {
+    for (let a = t.from.ayah; a <= t.to.ayah; a++) {
+      if (cueFaded.has(a)) continue
+      cueFaded.add(a)
+      wordEls.get(wk(a, 1))?.classList.add('cue-fade')
+    }
+    el.dataset.cues = ''
+  }
   /** Light word (a, w) and everything before it in the target (as reached / as played). */
   function lightTo(t: Target, r: Ref, cls: 'done' | 'lit') {
     for (const [k, e] of wordEls) {
@@ -420,14 +461,18 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
   async function playTarget(t: Target, cls: 'lit' | 'done' = 'lit') {
     activity = 'listen'
     setMic(false)
+    void pill.set('listen')
     try {
       const map = await audioFor(t.surah)
       for (let ay = t.from.ayah; ay <= t.to.ayah; ay++) {
         guard()
         const key = `${t.surah}:${ay}`
-        const info = map.get(key)
+        const raw = map.get(key)
         const a = sess!.ayahs.find((x) => x.ayah === ay)
-        if (!info || !a) throw new Error(`No audio for ${key} from this reciter.`)
+        if (!raw || !a) throw new Error(`No audio for ${key} from this reciter.`)
+        // reciters without word timings: aligned with Tilawa (the model is loaded for Learn anyway), or estimated
+        const info = raw.approx ? await timed(raw, tilawa ?? await ensureModel().catch(() => null)) : raw
+        guard()
         const n = a.words.length
         const fw = ay === t.from.ayah ? t.from.word : 1
         const lw = ay === t.to.ayah ? t.to.word : n
@@ -448,14 +493,20 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
   let tilawa: Tilawa | null = null
   async function ensureModel() {
     if (tilawa) return tilawa
+    const before = sayEl.textContent ?? ''
     say('Opening the recitation model…')
     tilawa = await deps.loadModel()
     deps.status('')
+    say(before)
     return tilawa
   }
 
-  async function take(t: Target, maxMs: number): Promise<TakeResult> {
+  async function take(t: Target, maxMs: number, joins = false): Promise<TakeResult> {
     const tw = await ensureModel()
+    guard()
+    // whose turn: the chime plays before the microphone opens (it is never part of the take)
+    setPhase('cue')
+    await pill.set('turn')
     guard()
     const id = `L${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
     const s = tw.startMemorization({ surah: t.surah, fromAyah: t.from.ayah, toAyah: t.to.ayah })
@@ -467,8 +518,9 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     const off = s.subscribe((e) => {
       if (e.type === 'checker') {
         if (!inTarget(t, e.location) || !KIND[e.errorClass]) return
-        if (e.state === 'confirmed') { confirmed.set(e.id, e); showMark(e) }
-        else if (e.state === 'resolved' || e.state === 'uncertain') { if (confirmed.delete(e.id)) unshowMark(e) }
+        if (e.state === 'confirmed') { const fresh = !confirmed.has(e.id); confirmed.set(e.id, e); unshowSus(e); showMark(e); if (fresh) void sound('beep') }
+        else if (e.state === 'suspected') showSus(e)
+        else if (e.state === 'resolved' || e.state === 'uncertain') { unshowSus(e); if (confirmed.delete(e.id)) unshowMark(e) }
         return
       }
       if (e.type !== 'position' || e.state !== 'locked') return
@@ -509,6 +561,7 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     setMic(false)
     activity = null
     setPhase('judging')
+    void pill.set('wait')
     try { await Promise.race([s.end(), new Promise((r) => setTimeout(r, 6000))]) } catch { /* ended */ }
     off(); s.dispose()
     const marks = [...confirmed.values()]
@@ -516,6 +569,15 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     const override = ended === 'ok'
     const r: TakeResult = { id, clean: override || (reached && marks.length === 0), override, reached, heard, marks, furthest, ended }
     el.dataset.lastTake = JSON.stringify({ id, clean: r.clean, reached, heard, ended, marks: marks.map((m) => `${m.errorClass}@${m.location.ayah}:${m.location.word}`), furthest })
+    takesLog.push({ turn, target: t.id, task: el.dataset.task, level: el.dataset.level, cues: el.dataset.cues ?? '', clean: r.clean, reached, heard, ended, marks: marks.map((m) => `${m.errorClass}@${m.location.ayah}:${m.location.word}`) })
+    // a broken join (pair, cumulative, recall): the reader stopped at an ayah's end and did not go on into the next
+    // ayah. It is kept as a slip at that ayah's first word, so Daily makes a Link card for it.
+    if (joins && !r.clean && heard) {
+      const b = breakAt(t, r)
+      if (b && b.word === 1 && b.ayah > t.from.ayah && !marks.some((m) => m.location.ayah === b.ayah && m.location.word === 1)) {
+        store.addSlips([{ id: `${id}:join`, t: Date.now(), mode: 'learn', surah: t.surah, ayah: b.ayah, word: 1, kind: 'missed', portion: sess!.id, step: t.id, take: id }])
+      }
+    }
     if (!r.clean && marks.length) {
       store.addSlips(marks.map((m) => ({
         id: `${id}:${m.id}`, t: Date.now(), mode: 'learn' as const, surah: m.location.surah, ayah: m.location.ayah, word: m.location.word,
@@ -533,6 +595,22 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     const w = wordEls.get(wk(e.location.ayah, e.location.word))
     w?.classList.remove('rv', 'mk', 'mk-missed', 'mk-different', 'mk-extra', 'mk-skipped')
   }
+  // strictness (Settings): Relaxed = confirmed marks only; Normal = a faint hint on a suspected word; Strict = a
+  // suspected word marked at once in a light colour. Only Tilawa's own states; the take is still judged on confirmed.
+  function showSus(e: CheckerEvent) {
+    const st = settings.strict
+    if (st === 'relaxed') return
+    wordEls.get(wk(e.location.ayah, e.location.word))?.classList.add(st === 'strict' ? 'sus' : 'sus-faint')
+  }
+  function unshowSus(e: CheckerEvent) { wordEls.get(wk(e.location.ayah, e.location.word))?.classList.remove('sus', 'sus-faint') }
+  /** Where a take broke: its first confirmed mark, or the first word the place did not reach. */
+  function breakAt(t: Target, r: TakeResult): Ref | null {
+    if (r.marks.length) {
+      const m = [...r.marks].sort((a, b) => cmp(a.location, b.location))[0]
+      return { ayah: m.location.ayah, word: m.location.word }
+    }
+    return nextWord(t, r.furthest)
+  }
 
   // ---------- levels ----------
   async function maxMsFor(t: Target) {
@@ -548,45 +626,61 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     return words(t).length * 1500 + 8000
   }
 
-  /** Takes at one level until `need` clean in a row; 'drop' after `dropAfter` slips (0: never). */
-  async function practise(t: Target, level: number, need: number, dropAfter: number, title?: string): Promise<{ res: 'pass' | 'drop'; slips: number }> {
+  // counts for the adaptive nudge (Learning pace): passes and slips over this run
+  let passes = 0, slipCount = 0
+
+  type PractiseOpts = { cues?: boolean; joins?: boolean; breakOut?: boolean }
+  type PractiseRes = { res: 'pass' | 'drop' | 'broke'; slips: number; at?: Ref | null }
+  /** Takes at one level until `need` clean in a row; 'drop' after `dropAfter` slips (0: never); with breakOut, the
+   * first slip returns 'broke' with where it broke (a cumulative run goes back to that pair). */
+  async function practise(t: Target, level: number, need: number, dropAfter: number, title?: string, o: PractiseOpts = {}): Promise<PractiseRes> {
     let clean = 0, miss = 0, slipsSeen = 0, quiet = 0
     const maxMs = await maxMsFor(t)
     for (;;) {
       setPhase('prep')
       setLevel(title ? null : level, title)
       render(t, level)
+      if (o.cues && level === 3) applyCues(t); else el.dataset.cues = ''
       setTakes(clean, need)
-      say(level === 1 ? 'Your turn: recite it with the words.' : level === 2 ? 'Your turn: recite it with the first letters.' : 'Your turn: recite it from memory.')
-      const r = await take(t, maxMs)
+      say(level === 1 ? 'Recite it with the words.' : level === 2 ? 'Recite it with the first letters.' : o.cues && el.dataset.cues ? 'Recite it from memory. The first word of each ayah is shown.' : 'Recite it from memory.')
+      const r = await take(t, maxMs, !!o.joins)
       if (!r.heard && !r.marks.length && !r.override) {
         quiet++
-        if (quiet >= 2) { await waitContinue('I didn’t hear anything. Tap Continue when you are ready.'); quiet = 0 }
+        if (quiet >= 2) { await pill.set('wait'); await waitContinue('I didn’t hear anything. Tap Continue when you are ready.'); quiet = 0 }
         continue
       }
       quiet = 0
       if (r.clean) {
         clean++
         setTakes(clean, need)
-        if (clean >= need) { setPhase('pass'); say(title ? 'Well done.' : `Well done. ${level < 3 ? 'On to the next level.' : 'This part is done.'}`); await sleep(1000); return { res: 'pass', slips: slipsSeen } }
-        setPhase('again'); say('Good. Once more.'); await sleep(900)
+        if (o.cues && level === 3) fadeCues(t)
+        if (clean >= need) {
+          passes++
+          setPhase('pass'); say(title ? 'Well done.' : `Well done. ${level < 3 ? 'On to the next level.' : 'This part is done.'}`)
+          await pill.set('pass'); await sleep(800); return { res: 'pass', slips: slipsSeen }
+        }
+        setPhase('again'); say(o.cues && level === 3 ? 'Good. Once more, without the first words.' : 'Good. Once more.')
+        await pill.set('pass'); await sleep(700)
         continue
       }
       const before = clean
-      clean = 0; miss++; slipsSeen++
+      clean = 0; miss++; slipsSeen++; slipCount++
       setTakes(0, need)
+      const at = breakAt(t, r)
+      if (o.cues && at) { cueFaded.delete(at.ayah) }
       try {
         setPhase('slip')
+        void pill.set('slip')
         // show the word: a marked word, or (when the place did not reach the end) the first word not reached
         if (r.marks.length) {
           const kinds = [...new Set(r.marks.map((m) => KIND[m.errorClass]))]
           say(`That looks like ${kinds.map((k) => KIND_SAY[k]).join(' and ')}. Here it is.`)
         } else {
-          const next = nextWord(t, r.furthest)
-          if (next) wordEls.get(wk(next.ayah, next.word))?.classList.add('rv', 'mk', 'mk-missed')
-          say('I didn’t hear the end of it. Here is the next word.')
+          if (at) wordEls.get(wk(at.ayah, at.word))?.classList.add('rv', 'mk', 'mk-missed')
+          say(at && at.word === 1 && at.ayah > t.from.ayah ? 'The next ayah did not come. Here is how it starts.' : 'I didn’t hear the end of it. Here is the next word.')
         }
         await sleep(1800)
+        if (o.breakOut) return { res: 'broke', slips: slipsSeen, at }
         if (dropAfter && miss >= dropAfter) { say('Let’s go back one level.'); await sleep(1200); return { res: 'drop', slips: slipsSeen } }
         setPhase('replay')
         say('Listen again.')
@@ -596,9 +690,10 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
         if (e instanceof Interrupt && e.why === 'ok') {
           why = null
           store.removeTake(r.id)
-          miss--; slipsSeen--
+          miss--; slipsSeen--; slipCount--
           clean = before + 1
-          if (clean >= need) { setPhase('pass'); say('Counted as right.'); await sleep(900); return { res: 'pass', slips: slipsSeen } }
+          if (o.cues && level === 3) fadeCues(t)
+          if (clean >= need) { passes++; setPhase('pass'); say('Counted as right.'); await pill.set('pass'); await sleep(900); return { res: 'pass', slips: slipsSeen } }
           continue
         }
         throw e
@@ -617,10 +712,10 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     render(t, 0)
     setTakes(0, 0)
     void ensureModel().catch(() => {})
-    for (let n = 1; n <= LISTENS; n++) {
+    for (let n = 1; n <= P.listens; n++) {
       setPhase('listen')
       el.dataset.listen = String(n)
-      say(`Listen (${n} of ${LISTENS})`)
+      say(P.listens > 1 ? `Listen (${n} of ${P.listens})` : 'Listen')
       clearWordState()
       await playTarget(t, 'lit')
       await sleep(700)
@@ -628,15 +723,21 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     clearWordState()
   }
 
+  const nextLevel = (l: number) => (l === 1 && !P.hints ? 3 : l + 1)
+  const prevLevel = (l: number) => (l === 3 && !P.hints ? 1 : l - 1)
+  let units: Unit[] = []
+  const unitTarget = (k: number) => mkTarget(sess!.surah, units[Math.max(0, k - 1)].from, units[k].to)
+
   async function runTask(task: Task) {
     const s = sess!
+    order.push(taskLabel(s, task))
     if (task.kind === 'step') {
       q('#lrSub').textContent = `Step ${task.index + 1}/${s.steps.length} · ${rangeText(task.t)}`
       let level = 0
       while (level <= 3) {
         if (level === 0) { await listenLevel(task.t); level = 1; continue }
-        const r = await practise(task.t, level, NEED, DROP_AFTER)
-        level = r.res === 'pass' ? level + 1 : level - 1
+        const r = await practise(task.t, level, P.single, DROP_AFTER)
+        level = r.res === 'pass' ? nextLevel(level) : prevLevel(level)
       }
       return
     }
@@ -646,9 +747,39 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
       if (r.res === 'drop') await practise(task.t, 1, 1, 0, 'Joining')
       return
     }
-    q('#lrSub').textContent = `Whole session · ${rangeText(task.t)}`
-    const r = await practise(task.t, 3, 2, DROP_AFTER, 'Whole session')
-    if (r.res === 'drop') { await practise(task.t, 1, 1, 0, 'Whole session'); await practise(task.t, 3, 2, 0, 'Whole session') }
+    if (task.kind === 'pair') {
+      q('#lrSub').textContent = `Pair · ${rangeText(task.t)}`
+      await pairTask(task.t)
+      return
+    }
+    if (task.kind === 'cum') {
+      q('#lrSub').textContent = `From the start · ${rangeText(task.t)}`
+      let broke = 0
+      cueFaded = new Set() // each run starts with the first word of every ayah shown
+      for (;;) {
+        const r = await practise(task.t, 3, P.cum, 0, 'From the start', { cues: true, joins: true, breakOut: true })
+        if (r.res === 'pass') return
+        broke++
+        // back to the pair where it broke (the first unit: that ayah alone), then the run from the start again
+        const k = Math.max(0, unitOf(units, r.at ?? task.t.from))
+        const pt = unitTarget(k)
+        say(k >= 1 ? 'Let’s practise that join again.' : 'Let’s practise that ayah again.')
+        await sleep(1000)
+        order.push(`back ${taskLabel(s, { kind: 'pair', t: pt, unit: k })}`)
+        q('#lrSub').textContent = `${k >= 1 ? 'Pair' : 'Ayah'} · ${rangeText(pt)}`
+        const keepFaded = new Set(cueFaded)
+        await pairTask(pt)
+        cueFaded = keepFaded // back in the run: its own cues, with the one where it broke shown again
+        if (r.at) cueFaded.delete(r.at.ayah)
+        if (broke >= 3) { await practise(task.t, 1, 1, 0, 'From the start'); broke = 0 }
+        q('#lrSub').textContent = `From the start · ${rangeText(task.t)}`
+      }
+    }
+  }
+  async function pairTask(t: Target) {
+    cueFaded = new Set() // a pair starts with the first word of both ayahs shown
+    const r = await practise(t, 3, P.pair, DROP_AFTER, 'Pair', { cues: true, joins: true })
+    if (r.res === 'drop') { await practise(t, 1, 1, 0, 'Pair'); await practise(t, 3, P.pair, 0, 'Pair', { cues: true, joins: true }) }
   }
   const rangeText = (t: Target) => t.from.ayah === t.to.ayah
     ? `ayah ${t.from.ayah}${t.from.word === 1 && t.to.word === sess!.ayahs.find((a) => a.ayah === t.to.ayah)!.words.length ? '' : `, words ${t.from.word}–${t.to.word}`}`
@@ -656,10 +787,13 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
 
   async function runSession(s: LSession, idx: number, total: number) {
     sess = s
+    units = planUnits(s)
+    cueFaded = new Set()
     const ch = deps.chapter(s.surah)
     q('#lrTitle').textContent = `${ch ? ch.name : `Surah ${s.surah}`} ${s.fromAyah}–${s.toAyah}${total > 1 ? ` · session ${idx + 1} of ${total}` : ''}`
     el.dataset.session = s.id
     const tasks = planTasks(s)
+    el.dataset.plan = tasks.map((t) => taskLabel(s, t)).join(' | ')
     let i = 0
     let skipped = false
     while (i < tasks.length) {
@@ -669,7 +803,7 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
         const w = e.why
         why = null
         stopAudio()
-        if (w === 'skip') { if (tasks[i].kind === 'session') skipped = true; i++ }
+        if (w === 'skip') { if (i === tasks.length - 1 && tasks.length > 1) skipped = true; i++ }
         else if (w === 'back') {
           let j = tasks[i].kind === 'step' ? i - 1 : i
           while (j > 0 && tasks[j].kind !== 'step') j--
@@ -677,9 +811,73 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
         }
       }
     }
-    const hasSession = tasks.some((t) => t.kind === 'session')
-    if (!skipped || !hasSession) { store.learned(s.id, s.surah, s.fromAyah, s.toAyah); return true }
+    if (!skipped) { store.learned(s.id, s.surah, s.fromAyah, s.toAyah); return true }
     return false
+  }
+
+  /** The next day: the last portion learned before today, recited once from memory before anything new. */
+  async function recall(sp: Spec) {
+    const p = store.toRecall()
+    if (!p) return
+    // not when today's portion is that same portion again (it is learned again anyway)
+    if (sp.kind === 'range' && sp.surah === p.surah && sp.from === p.fromAyah && sp.to === p.toAyah) return
+    const ayahs = await loadPortion({ kind: 'range', surah: p.surah, from: p.fromAyah, to: p.toAyah })
+    const ss = planSessions(ayahs, 99, PACES[settings.pace])
+    if (!ss.length) return
+    sess = ss[0]
+    units = planUnits(sess)
+    cueFaded = new Set(sess.ayahs.map((a) => a.ayah)) // no cues: this is the check from memory
+    const t = mkTarget(p.surah, { ayah: p.fromAyah, word: 1 }, { ayah: p.toAyah, word: sess.ayahs[sess.ayahs.length - 1].words.length })
+    q('#lrTitle').textContent = `Before anything new · ${label(p)}`
+    q('#lrSub').textContent = 'Recite your last portion once, from memory'
+    el.dataset.task = `recall:${t.id}`
+    el.dataset.session = sess.id
+    order.push(`recall ${p.id}`)
+    setLevel(null, 'Recall')
+    try {
+      for (let tries = 0; tries < 2; tries++) {
+        setPhase('prep')
+        render(t, 3)
+        el.dataset.cues = ''
+        setTakes(0, 1)
+        say('First, recite your last portion once from memory.')
+        const r = await take(t, await maxMsFor(t), true)
+        if (!r.heard && !r.override && !r.marks.length) continue
+        if (r.clean) { setTakes(1, 1); setPhase('pass'); say('Well remembered.'); await pill.set('pass'); await sleep(1100) }
+        else {
+          setPhase('slip')
+          void pill.set('slip')
+          const at = breakAt(t, r)
+          if (at) wordEls.get(wk(at.ayah, at.word))?.classList.add('rv', 'mk', 'mk-missed')
+          say('Here is where it slipped. It will come back in Daily.')
+          for (const e of wordEls.values()) e.classList.add('rv')
+          await sleep(2600)
+        }
+        break
+      }
+      store.recalled(p.id)
+    } catch (e) {
+      if (e instanceof Interrupt && e.why === 'skip') { why = null; stopAudio(); store.recalled(p.id); return }
+      if (e instanceof Interrupt && e.why === 'back') { why = null; stopAudio(); return }
+      throw e
+    }
+  }
+
+  // ---------- Learning pace nudge: offers a change, never makes it ----------
+  function nudge() {
+    const cur = settings.pace
+    let to: Pace | null = null, text = ''
+    if (passes >= 3 && slipCount >= passes && cur !== 'gentle') { to = cur === 'fast' ? 'standard' : 'gentle'; text = `That took a few tries. Would a ${PACE_NAME[to]} pace (more listening, more practice) suit you better?` }
+    else if (passes >= 4 && slipCount === 0 && cur !== 'fast') { to = cur === 'gentle' ? 'standard' : 'fast'; text = `No slips at all. Would you like a ${PACE_NAME[to]} pace (fewer repetitions)?` }
+    const box = q('#lrNudge')
+    const day = store.localDay()
+    if (!to || localStorage.getItem('qp.paceNudge') === `${day}:${to}`) { box.hidden = true; return }
+    q('#lrNudgeText').textContent = text
+    q('#lrNudgeYes').textContent = `Switch to ${PACE_NAME[to]}`
+    box.hidden = false
+    box.dataset.to = to
+    q('#lrNudgeYes').onclick = () => { settings.pace = to!; box.hidden = true; intro(); deps.paceChanged?.(); void preview() }
+    q('#lrNudgeNo').onclick = () => { localStorage.setItem('qp.paceNudge', `${day}:${to}`); box.hidden = true }
   }
 
   // ---------- start and stop ----------
@@ -698,21 +896,30 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     stepEl.innerHTML = ''; ctxEl.innerHTML = ''
     q('#lrTitle').textContent = 'Learn'
     q('#lrSub').textContent = ''
+    paceName = settings.pace
+    P = PACES[paceName]
+    passes = 0; slipCount = 0
+    order.length = 0
+    q('#lrNudge').hidden = true
     setLevel(0)
     setPhase('loading')
     say('Getting ready…')
+    void pill.set('wait')
+    unlockSound()
     // la.play() is first called after awaits: unlock it now, inside the tap
     la.muted = true; void la.play().catch(() => {}).finally(() => { la.pause(); la.muted = false })
     try {
       await m.start()
+      await recall(sp)
       const ayahs = await loadPortion(sp)
-      const sessions = planSessions(ayahs)
+      const sessions = planSessions(ayahs, undefined, P)
       if (!sessions.length) throw new Error('No ayahs found there.')
       const done: string[] = []
       for (let i = 0; i < sessions.length; i++) {
         if (await runSession(sessions[i], i, sessions.length)) done.push(sessions[i].id)
       }
       stopRun()
+      nudge()
       showStart(done.length ? `Learned ${done.length === 1 ? 'this portion' : `${done.length} sessions`}. Its first cards come in Daily from tomorrow.` : 'Finished.')
     } catch (e) {
       const stopped = e instanceof Interrupt && e.why === 'stop'
@@ -729,6 +936,7 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     why = null
     hooks.clear()
     setPhase('')
+    void pill.set('off')
     deps.running(false)
   }
   function showStart(msg?: string) {
@@ -743,6 +951,8 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     get open() { return open },
     get running() { return running },
     activity: () => activity,
+    /** Settings changed the pace: the start screen's text and plan follow. */
+    refresh() { if (open && !running) { intro(); void preview() } },
     show() {
       if (open) return
       open = true

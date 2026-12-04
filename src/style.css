@@ -437,3 +437,45 @@ body.learning .page-foot { height: 16px; }
 .daily .tiles { margin: 10px 0; }
 .daily .stats-note { margin: 8px 2px; }
 .daily .slist { margin-bottom: 4px; }
+
+/* ---------- v1.8: one surah selector in Learn/Daily (the header chip gives way to the screen's title) ---------- */
+.mode-title { display: none; flex: 1; font-size: 18px; font-weight: 700; padding: 6px 8px; }
+body.learn-open #where { display: none; }
+body.learn-open .mode-title { display: block; }
+.segs.three { grid-template-columns: 1fr 1fr 1fr; }
+
+/* ---------- turn cues (src/cues.ts): Listen / Your turn / Wait, pass / slip ---------- */
+.turn-box { display: flex; justify-content: center; margin: 10px 0 2px; }
+.turn { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; min-height: 36px; padding: 7px 16px 7px 12px; border-radius: 999px; border: 1px solid #2a3236; background: #11161a; color: #9aa4ab; font-size: 14px; transition: background .25s, border-color .25s, color .25s, box-shadow .25s; }
+.turn[data-state="off"] { visibility: hidden; }
+.turn .turn-ic { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; }
+.turn .turn-l { font-weight: 650; letter-spacing: .1px; }
+.turn .turn-s { color: inherit; opacity: .7; font-size: 12px; }
+.turn .turn-s:empty { display: none; }
+.turn[data-state="listen"] { color: #9cc8ff; border-color: #2d4a6b; background: #0f1a27; box-shadow: 0 0 18px #5aa2ff33; }
+.turn[data-state="turn"] { color: #8fe0b5; border-color: #2c5a45; background: #0e1d17; }
+.turn[data-state="turn"] .turn-ic { background: #1d3d2f; animation: turnPulse 1.6s ease-out infinite; }
+.turn[data-state="wait"] { color: #8a959d; }
+.turn[data-state="pass"] { color: #8fe0b5; border-color: #2c5a45; }
+.turn[data-state="slip"] { color: var(--slip); border-color: #5a3330; background: #1d1211; }
+@keyframes turnPulse { 0% { box-shadow: 0 0 0 0 #6fd7a066; } 70% { box-shadow: 0 0 0 10px #6fd7a000; } 100% { box-shadow: 0 0 0 0 #6fd7a000; } }
+@media (prefers-reduced-motion: reduce) { .turn[data-state="turn"] .turn-ic { animation: none; box-shadow: 0 0 0 3px #6fd7a055; } }
+.turn-float { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--dock-h, 80px) + 10px); z-index: 8; pointer-events: none; }
+body.chrome-hidden .turn-float { bottom: calc(14px + var(--sab)); }
+body.learn-open .turn-float, body.slips-open .turn-float { display: none; }
+body.active.chrome-hidden .live { display: none; }
+
+/* ---------- vanishing first-word cues (pair and cumulative takes) ---------- */
+.lr-step.lv-memory .lw.cue:not(.lit):not(.done):not(.rv) { color: #c9c2b3; background: none; opacity: 1; transition: opacity 1.2s ease, color .15s; }
+.lr-step.lv-memory .lw.cue.cue-fade:not(.lit):not(.done):not(.rv) { opacity: 0; }
+
+/* ---------- strictness: suspected (not yet sure) marks ---------- */
+.lw.sus-faint:not(.mk) { background-image: radial-gradient(circle, #ff8f7e88 1.5px, transparent 2px) !important; background-size: 7px 5px !important; background-repeat: repeat-x !important; background-position: 0 92% !important; }
+.lw.sus:not(.mk) { outline: 2px dashed #ffc7bd99; outline-offset: 2px; }
+.w.mk-sus { position: relative; --slip: #ffc7bd99; --slip-soft: #ffc7bd30; }
+
+/* ---------- Learn: pace nudge ---------- */
+.lr-nudge { border: 1px solid #3a4a52; background: var(--panel); border-radius: 14px; padding: 10px 12px; margin: 0 0 12px; }
+.lr-nudge p { margin: 0 0 8px; font-size: 14px; }
+.lr-nudge-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.lr-nudge-btns .pill { margin: 0; }
