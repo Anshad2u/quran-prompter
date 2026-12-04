@@ -8,6 +8,8 @@ import {
 } from './mushaf.ts'
 import type * as engine from './engine.ts'
 import * as stats from './stats.ts'
+import * as slipStore from './slips.ts'
+import { initLearn } from './learn.ts'
 
 // Tilawa (src/engine.ts) hears the recitation on this device and says where the reader is, and which words it
 // thinks were missed, changed, added or skipped. The page lights the reader's place and marks only the mistakes
@@ -57,6 +59,7 @@ const ICON = {
   right: ico('<path d="M9 5l7 7-7 7"/>', 22),
   chart: ico('<path d="M4 20h16"/><rect x="5.5" y="12" width="3" height="6" rx="1"/><rect x="10.5" y="7" width="3" height="11" rx="1"/><rect x="15.5" y="3.5" width="3" height="14.5" rx="1"/>', 24),
   revise: ico('<path d="M3 12s3.5-6.5 9-6.5S21 12 21 12s-3.5 6.5-9 6.5S3 12 3 12z"/><path d="M4 20 20 4"/>'),
+  learn: ico('<path d="M3 5.5A2.5 2.5 0 0 1 5.5 3H11v17H5.5A2.5 2.5 0 0 1 3 17.5z"/><path d="M21 5.5A2.5 2.5 0 0 0 18.5 3H13v17h5.5a2.5 2.5 0 0 0 2.5-2.5z"/>'),
   chevron: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
 }
 const NOTE = "Mistake marks are automatic and can be wrong. They check words, not tajweed, and don't replace a qualified teacher."
@@ -112,6 +115,7 @@ $('#app').innerHTML = `
 <nav id="dock" class="chrome dock" aria-label="Prompter controls">
   <div class="controls">
     <button id="play" class="ctl" disabled aria-label="Listen to a reciter" aria-keyshortcuts="L">${ICON.listen}<span>Listen</span></button>
+    <button id="learnBtn" class="ctl" disabled aria-pressed="false" aria-label="Learn: memorize step by step">${ICON.learn}<span>Learn</span></button>
     <button id="start" class="ctl main" disabled aria-label="Recite" aria-keyshortcuts="Space">${ICON.mic}<span>Recite</span></button>
     <button id="revise" class="ctl" aria-pressed="false" aria-keyshortcuts="R" aria-label="Revise: hide the words until you reach them">${ICON.revise}<span>Revise</span></button>
   </div>
@@ -166,7 +170,7 @@ $('#app').innerHTML = `
     <label class="field"><span>Reciter for Listen</span><select id="reciter"><option value="7">Loading…</option></select></label>
     <div class="about">
       <h3>How it works</h3>
-      <p>Tap <b>Recite</b> and read aloud: the word you are on lights up and the page turns (or scrolls) by itself. <b>Listen</b> plays a reciter. <b>Revise</b> hides the words until your place reaches them, for memorizing: turn it on, then tap Recite. Turn pages by swiping, with the arrow keys, or the arrows beside the page. Tap a word to start from it.</p>
+      <p>Tap <b>Recite</b> and read aloud: the word you are on lights up and the page turns (or scrolls) by itself. <b>Listen</b> plays a reciter. <b>Revise</b> hides the words until your place reaches them, for memorizing: turn it on, then tap Recite. <b>Learn</b> teaches a portion step by step: listen, read along, first letters, then from memory, with short reviews on the following days. Turn pages by swiping, with the arrow keys, or the arrows beside the page. Tap a word to start from it.</p>
       <p>While you recite, a word you seem to have missed or said differently gets a soft coral mark, an extra word a small dot, and a skipped ayah a bar. A mark goes away if you correct yourself. After Stop, the list shows the marks of that take; tap one to go to the word. In Revise, a marked word shows so you can see it. The recitation model downloads once, the first time you tap Recite.</p>
       <p class="warn">${NOTE}</p>
       <h3>Add to your home screen</h3>
@@ -378,6 +382,8 @@ function fillSurahList() {
 surahSearch.oninput = fillSurahList
 $('#pickBack').onclick = () => pickLevel(null)
 whereBtn.onclick = () => {
+  if (learn.running) { setStatus('Stop Learn first to choose another passage.'); return }
+  if (learn.open) learn.hide()
   if (mode !== 'idle') { setStatus('Stop first to choose another passage.'); return }
   surahSearch.value = ''
   fillSurahList()
@@ -1026,6 +1032,7 @@ async function stopRecite() {
   pending = null
   await restarting
   await t?.stop()
+  if (wasOpen) recordSlips(t)
   if (wasOpen && modeNow() === 'idle') {
     const n = confirmedSlips().length
     setStatus(n ? 'Stopped. Marks are on the words.' : 'Stopped. No word mistakes were marked this take.')
@@ -1110,6 +1117,18 @@ function onChecker(e: engine.CheckerEvent) {
   if (!$('#slips').hidden) renderSlips()
 }
 const confirmedSlips = () => [...slips.values()].filter((s) => !s.due)
+const STORE_KIND: Record<SlipKind, slipStore.SlipKindRec> = { missed: 'missed', wrong: 'different', added: 'extra', skip: 'skipped' }
+/** Every confirmed mark of a finished Recite/Revise take goes into the local slip store (src/slips.ts). */
+function recordSlips(t: engine.Take | null) {
+  const list = confirmedSlips()
+  if (!list.length) return
+  const take = `R${Date.now().toString(36)}`
+  const ps = t?.passage
+  slipStore.addSlips(list.map((s) => ({
+    id: `${take}:${s.id}`, t: Date.now(), mode: prefs.memorize ? 'revise' : 'recite', surah: s.at.surah, ayah: s.at.ayah, word: s.at.word,
+    kind: STORE_KIND[s.kind], portion: ps ? `${ps.surah}:${ps.fromAyah}-${ps.toAyah}` : null, step: null, take,
+  })))
+}
 
 /** flat index of a Tilawa word (1-based word), -1 when it is not in the run. */
 function flatOf(w: engine.WordRef): number {
@@ -1291,14 +1310,52 @@ $('#srcPick').onchange = () => { if (mode === 'idle') setSource('pick') }
 $('#srcFind').onchange = () => { if (mode === 'idle') setSource('find') }
 setSource(prefs.source, false)
 
-startBtn.onclick = () => { void startRecite() }
-playBtn.onclick = () => { void startPlay() }
+startBtn.onclick = () => { if (learn.open) learn.hide(); void startRecite() }
+playBtn.onclick = () => { if (learn.open) learn.hide(); void startPlay() }
+
+// ---------- Learn: memorize a portion step by step (src/learn.ts) ----------
+const learnBtn = $<HTMLButtonElement>('#learnBtn')
+const learn = initLearn($('#app'), {
+  chapter: (n) => chapterById.get(n),
+  chapters: () => chapters,
+  reciter: () => prefs.reciter,
+  here: () => {
+    const a = place ? ayahs[place.a] : null
+    return a ? { surah: a.surah, ayah: a.number, page: flatPage[cur] ?? a.page } : { surah: currentSurah(), ayah: 1, page: shownPage || 1 }
+  },
+  loadModel: async () => {
+    const t = await loadModel()
+    return t
+  },
+  status: setStatus,
+  beforeOpen: async () => { if (mode === 'play') stopPlay(); else if (mode === 'recite') await stopRecite() },
+  shown: (on) => {
+    document.body.classList.toggle('learn-open', on)
+    learnBtn.classList.toggle('on', on)
+    learnBtn.setAttribute('aria-pressed', String(on))
+    if (!on) { fit(); if (prefs.view === 'flow') recenter() }
+  },
+  running: (on) => {
+    document.body.classList.toggle('learning', on)
+    void keepAwake(on)
+    if (!on) stats.save()
+  },
+})
+learnBtn.onclick = async () => {
+  if (learn.open) { learn.hide(); setStatus(''); return }
+  if (mode === 'play') stopPlay(); else if (mode === 'recite') await stopRecite()
+  hideFirstNote()
+  closeSheet()
+  learn.show()
+}
 
 // ---------- Revise: words stay hidden until the reader's place reaches them (memorization) ----------
 // One tap arms it (or turns it off); it does not start the microphone. Recite then follows as usual.
 let reviseCounted = false
 function countRevise() { if (!reviseCounted) { reviseCounted = true; stats.reviseSession() } }
 reviseBtn.onclick = () => {
+  if (learn.running) return
+  if (learn.open) learn.hide()
   prefs.memorize = !prefs.memorize
   store.set('qp.memo', prefs.memorize)
   applyPrefs()
@@ -1324,6 +1381,7 @@ setInterval(() => {
   if (document.visibilityState !== 'visible') return
   if (mode === 'play' && !audio.paused) stats.addTime('listen', sec)
   else if (mode === 'recite' && take) stats.addTime('recite', sec)
+  else if (learn.running) { const a = learn.activity(); if (a) stats.addTime(a, sec) }
 }, 1000)
 window.addEventListener('pagehide', () => stats.save())
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') stats.save() })
@@ -1361,6 +1419,9 @@ function renderStats() {
       <div><span>Pages reached while reciting</span><b>${s.pages}</b></div>
       <div><span>Listen time</span><b>${fmtMin(s.listenSec)}</b></div>
       <div><span>Revise sessions</span><b>${s.revise}</b></div>
+      <div><span>Portions learned (Learn)</span><b>${slipStore.portions().length}</b></div>
+      <div><span>Ayahs learned</span><b>${slipStore.portions().reduce((n, p) => n + p.toAyah - p.fromAyah + 1, 0)}</b></div>
+      <div><span>Due for review today</span><b>${slipStore.dueToday().length}</b></div>
     </div>
     <h3>Surahs practised</h3>
     ${s.surahs.length ? `<ul class="slist">${s.surahs.map((x) => { const c = chapterById.get(x.surah); return `<li><span>${x.surah}. ${esc(c ? c.name : 'Surah')}</span><small>${fmtDay(x.last)}</small></li>` }).join('')}</ul>` : '<p class="stats-note">None yet. Tap Recite or Listen to begin.</p>'}
@@ -1374,7 +1435,7 @@ function renderStats() {
   }
 }
 document.addEventListener('keydown', (e) => {
-  if (openSheet || e.ctrlKey || e.metaKey || e.altKey) return
+  if (openSheet || e.ctrlKey || e.metaKey || e.altKey || learn.open) return
   const t = e.target as HTMLElement
   if (t.closest('input, select, textarea')) return
   const k = e.key
@@ -1427,6 +1488,7 @@ async function boot() {
       setStatus(`Welcome back: ${ch ? ch.name : `surah ${s}`}, ayah ${a}.`)
     }
     playBtn.disabled = false
+    learnBtn.disabled = false
     if (prefs.view === 'flow') recenter()
   } catch (e) {
     frame.innerHTML = `<p class="loading" dir="ltr"></p>`
