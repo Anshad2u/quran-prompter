@@ -20,10 +20,11 @@ import { loadPage, pageOfAyah, loadSurahAudio } from './quran.ts'
 import type { Tilawa, CheckerEvent } from './engine.ts'
 import { OpenMic } from './mic.ts'
 import {
-  planSessions, planTasks, firstLetter, inTarget, cmp, target as mkTarget,
+  planSessions, planTasks, firstLetter, inTarget, cmp,
   type LAyah, type LWord, type LSession, type Target, type Task, type Ref,
 } from './learnplan.ts'
 import * as store from './slips.ts'
+import { REACH_WAIT, REACH_QUIET, REACH_MAX, SILENCE_END, SPEECH_DB } from './takeend.ts'
 
 export interface LearnDeps {
   chapter(n: number): Chapter | undefined
@@ -37,6 +38,9 @@ export interface LearnDeps {
   /** Learn's screen is shown or hidden; a session is running or not. */
   shown(open: boolean): void
   running(on: boolean): void
+  /** Reviews of learned portions are in Daily (FSRS cards) since v1.7. */
+  openDaily(): void
+  dueDaily(): number
 }
 
 const NOTE = "Mistake marks are automatic and can be wrong. They check words, not tajweed, and don't replace a qualified teacher."
@@ -45,12 +49,6 @@ const LEVELS = ['Listen', 'Read', 'Hints', 'Memory']
 const LISTENS = 3
 const NEED = 2 // clean takes in a row to pass a level
 const DROP_AFTER = 3 // slips at one level before going back one level
-const REACH_WAIT = 1200 // ms after the place reaches the last word before the take may end…
-const REACH_QUIET = 700 // …once the reader has also been quiet this long (a long madd on the last word is not cut)…
-const REACH_MAX = 4000 // …or at the latest this long after reaching it
-const SILENCE_END = 2500 // ms of quiet after speech that also ends a take
-const SPEECH_DB = -45 // input level above this counts as speech (for the silence fallback only)
-
 type Why = 'stop' | 'skip' | 'back' | 'ok'
 class Interrupt extends Error { readonly why: Why; constructor(w: Why) { super(w); this.why = w } }
 
@@ -95,7 +93,7 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
   <p id="lrPlan" class="lr-plan" aria-live="polite"></p>
   <button id="lrGo" class="lr-go">Start learning</button>
   <div class="lr-due">
-    <h3>Due today</h3>
+    <h3>Reviews</h3>
     <div id="lrDue"></div>
   </div>
   <p class="lr-warn">${NOTE}</p>
@@ -227,41 +225,24 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
   }
 
   function renderDue() {
+    // reviews of what you learned are Daily's cards (FSRS) since v1.7
     const box = q('#lrDue')
-    const due = store.dueToday()
-    const week = Date.now() - 7 * 864e5
-    const groups: [string, store.Portion[]][] = [
-      ['New', due.filter((p) => !p.reviews.length)],
-      ['Recent (7 days)', due.filter((p) => p.reviews.length && p.lastLearnedAt >= week)],
-      ['Old', due.filter((p) => p.reviews.length && p.lastLearnedAt < week)],
-    ]
-    if (!due.length) {
-      const next = store.portions().sort((a, b) => a.due.localeCompare(b.due))[0]
-      box.innerHTML = `<p class="lr-none">Nothing due today.${next ? ` Next review: ${label(next)}, ${next.due === store.localDay(new Date(Date.now() + 864e5)) ? 'tomorrow' : next.due}.` : ''}</p>`
-      return
-    }
-    box.innerHTML = ''
-    for (const [name, list] of groups) {
-      if (!list.length) continue
-      const h = document.createElement('h4'); h.textContent = name; box.append(h)
-      for (const p of list) {
-        const b = document.createElement('button')
-        b.className = 'lr-due-item'
-        b.dataset.portion = p.id
-        b.innerHTML = '<b></b><small></small>'
-        b.querySelector('b')!.textContent = label(p)
-        b.querySelector('small')!.textContent = `Learned ${new Date(p.learnedAt).toLocaleDateString('en', { day: 'numeric', month: 'short' })} · review`
-        b.onclick = () => void start({ kind: 'range', surah: p.surah, from: p.fromAyah, to: p.toAyah }, p.id)
-        box.append(b)
-      }
-    }
+    const n = deps.dueDaily()
+    box.innerHTML = `<p class="lr-none">Finished portions come back as short cards in Daily, timed so you review them just before you would forget.</p>`
+    const b = document.createElement('button')
+    b.className = 'lr-due-item'
+    b.id = 'lrToDaily'
+    b.innerHTML = '<b>Open Daily</b><small></small>'
+    b.querySelector('small')!.textContent = n ? `${n} card${n === 1 ? '' : 's'} today` : 'Nothing due today'
+    b.onclick = () => deps.openDaily()
+    box.append(b)
   }
   const label = (p: { surah: number; fromAyah: number; toAyah: number }) => {
     const ch = deps.chapter(p.surah)
     return `${ch ? ch.name : `Surah ${p.surah}`} ${p.fromAyah}${p.toAyah !== p.fromAyah ? `–${p.toAyah}` : ''}`
   }
 
-  q('#lrGo').onclick = () => { const sp = spec(); if (typeof sp === 'string') { q('#lrPlan').textContent = sp; return } void start(sp, null) }
+  q('#lrGo').onclick = () => { const sp = spec(); if (typeof sp === 'string') { q('#lrPlan').textContent = sp; return } void start(sp) }
 
   // ---------- interruption: Stop, Skip, Back, I said it right ----------
   let why: Why | null = null
@@ -701,26 +682,8 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
     return false
   }
 
-  async function runReview(s: LSession, portionId: string) {
-    sess = s
-    const ch = deps.chapter(s.surah)
-    q('#lrTitle').textContent = `Review · ${ch ? ch.name : `Surah ${s.surah}`} ${s.fromAyah}–${s.toAyah}`
-    const last = s.ayahs[s.ayahs.length - 1]
-    const t = mkTarget(s.surah, { ayah: s.fromAyah, word: 1 }, { ayah: s.toAyah, word: last.words.length })
-    q('#lrSub').textContent = 'From memory'
-    el.dataset.task = `review:${t.id}`
-    try {
-      const r = await practise(t, 3, 1, 0, 'Review')
-      store.reviewed(portionId, r.slips === 0)
-      return r.slips === 0
-    } catch (e) {
-      if (e instanceof Interrupt && (e.why === 'skip' || e.why === 'back')) { why = null; return null }
-      throw e
-    }
-  }
-
   // ---------- start and stop ----------
-  async function start(sp: Spec, reviewId: string | null) {
+  async function start(sp: Spec) {
     if (running) return
     // the microphone is asked for inside this tap (iOS)
     let m: OpenMic
@@ -745,19 +708,12 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
       const ayahs = await loadPortion(sp)
       const sessions = planSessions(ayahs)
       if (!sessions.length) throw new Error('No ayahs found there.')
-      if (reviewId) {
-        const s = sessions.find((x) => x.id === reviewId) ?? sessions[0]
-        const ok = await runReview(s, reviewId)
-        stopRun()
-        showStart(ok === null ? 'Review skipped.' : ok ? 'Reviewed. The next review is a little further away.' : 'Reviewed. It comes back tomorrow, to make it firm.')
-        return
-      }
       const done: string[] = []
       for (let i = 0; i < sessions.length; i++) {
         if (await runSession(sessions[i], i, sessions.length)) done.push(sessions[i].id)
       }
       stopRun()
-      showStart(done.length ? `Learned ${done.length === 1 ? 'this portion' : `${done.length} sessions`}. The first review is tomorrow.` : 'Finished.')
+      showStart(done.length ? `Learned ${done.length === 1 ? 'this portion' : `${done.length} sessions`}. Its first cards come in Daily from tomorrow.` : 'Finished.')
     } catch (e) {
       const stopped = e instanceof Interrupt && e.why === 'stop'
       stopRun()
@@ -797,12 +753,23 @@ export function initLearn(root: HTMLElement, deps: LearnDeps) {
       deps.shown(true)
       window.scrollTo({ top: 0 })
     },
+    /** Open Learn with one ayah chosen (from Daily's "Relearn in Learn"). */
+    showAt(surah: number, ayah: number) {
+      this.show()
+      if (running) return
+      q<HTMLInputElement>('#lrKindRange').checked = true
+      fillSurahs()
+      surahSel.value = String(surah)
+      fromIn.value = String(ayah)
+      toIn.value = String(ayah)
+      syncKind()
+      deps.status(`Relearn ${label({ surah, fromAyah: ayah, toAyah: ayah })}: tap Start learning.`)
+    },
     hide() {
       if (running) interrupt('stop')
       open = false
       el.hidden = true
       deps.shown(false)
     },
-    dueCount: () => store.dueToday().length,
   }
 }

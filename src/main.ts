@@ -10,6 +10,8 @@ import type * as engine from './engine.ts'
 import * as stats from './stats.ts'
 import * as slipStore from './slips.ts'
 import { initLearn } from './learn.ts'
+import { initDaily } from './daily.ts'
+import * as cards from './cards.ts'
 
 // Tilawa (src/engine.ts) hears the recitation on this device and says where the reader is, and which words it
 // thinks were missed, changed, added or skipped. The page lights the reader's place and marks only the mistakes
@@ -59,6 +61,7 @@ const ICON = {
   right: ico('<path d="M9 5l7 7-7 7"/>', 22),
   chart: ico('<path d="M4 20h16"/><rect x="5.5" y="12" width="3" height="6" rx="1"/><rect x="10.5" y="7" width="3" height="11" rx="1"/><rect x="15.5" y="3.5" width="3" height="14.5" rx="1"/>', 24),
   revise: ico('<path d="M3 12s3.5-6.5 9-6.5S21 12 21 12s-3.5 6.5-9 6.5S3 12 3 12z"/><path d="M4 20 20 4"/>'),
+  daily: ico('<rect x="3.5" y="4.5" width="17" height="16" rx="2.5"/><path d="M3.5 9.5h17M8 3v3M16 3v3"/><path d="M8.5 14.5l2.2 2.2 4.8-4.8"/>'),
   learn: ico('<path d="M3 5.5A2.5 2.5 0 0 1 5.5 3H11v17H5.5A2.5 2.5 0 0 1 3 17.5z"/><path d="M21 5.5A2.5 2.5 0 0 0 18.5 3H13v17h5.5a2.5 2.5 0 0 0 2.5-2.5z"/>'),
   chevron: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
 }
@@ -114,9 +117,10 @@ $('#app').innerHTML = `
 
 <nav id="dock" class="chrome dock" aria-label="Prompter controls">
   <div class="controls">
-    <button id="play" class="ctl" disabled aria-label="Listen to a reciter" aria-keyshortcuts="L">${ICON.listen}<span>Listen</span></button>
+    <button id="dailyBtn" class="ctl" disabled aria-pressed="false" aria-label="Daily review cards">${ICON.daily}<span>Daily</span><i id="dailyBadge" class="badge" hidden></i></button>
     <button id="learnBtn" class="ctl" disabled aria-pressed="false" aria-label="Learn: memorize step by step">${ICON.learn}<span>Learn</span></button>
     <button id="start" class="ctl main" disabled aria-label="Recite" aria-keyshortcuts="Space">${ICON.mic}<span>Recite</span></button>
+    <button id="play" class="ctl" disabled aria-label="Listen to a reciter" aria-keyshortcuts="L">${ICON.listen}<span>Listen</span></button>
     <button id="revise" class="ctl" aria-pressed="false" aria-keyshortcuts="R" aria-label="Revise: hide the words until you reach them">${ICON.revise}<span>Revise</span></button>
   </div>
 </nav>
@@ -167,17 +171,27 @@ $('#app').innerHTML = `
       <label class="toggle" id="fsRow"><span>Full screen</span><input id="fs" type="checkbox" role="switch"></label>
     </div>
     <label class="field"><span>Translation</span><select id="tlId">${TRANSLATIONS.map((t) => `<option value="${t.id}">${t.name}</option>`).join('')}</select></label>
-    <label class="field"><span>Reciter for Listen</span><select id="reciter"><option value="7">Loading…</option></select></label>
+    <label class="field"><span>Reciter for Listen (also Learn and Daily cues)</span><select id="reciter"><option value="7">Loading…</option></select></label>
+    <div class="daily-set">
+      <h3>Daily</h3>
+      <label class="field"><span>Desired retention <output id="dRetOut"></output></span><input id="dRet" type="range" min="0.80" max="0.95" step="0.01"></label>
+      <div class="lr-row">
+        <label class="field"><span>Minutes a day</span><input id="dMin" type="number" inputmode="numeric" min="3" max="120"></label>
+        <label class="field"><span>Reviews a day</span><input id="dMax" type="number" inputmode="numeric" min="5" max="300"></label>
+      </div>
+      <label class="field"><span>New cards a day</span><input id="dNew" type="number" inputmode="numeric" min="0" max="100"></label>
+      <p class="hint-note">Higher retention means more reviews. Daily stops at whichever limit comes first.</p>
+    </div>
     <div class="about">
       <h3>How it works</h3>
-      <p>Tap <b>Recite</b> and read aloud: the word you are on lights up and the page turns (or scrolls) by itself. <b>Listen</b> plays a reciter. <b>Revise</b> hides the words until your place reaches them, for memorizing: turn it on, then tap Recite. <b>Learn</b> teaches a portion step by step: listen, read along, first letters, then from memory, with short reviews on the following days. Turn pages by swiping, with the arrow keys, or the arrows beside the page. Tap a word to start from it.</p>
+      <p>Tap <b>Recite</b> and read aloud: the word you are on lights up and the page turns (or scrolls) by itself. <b>Listen</b> plays a reciter. <b>Revise</b> hides the words until your place reaches them, for memorizing: turn it on, then tap Recite. <b>Learn</b> teaches a portion step by step: listen, read along, first letters, then from memory. <b>Daily</b> brings back short recall cards from what you learned and where you slipped: the reciter gives a cue and you carry on; it grades from your voice (you can change the grade with one tap) and plans the next review. Turn pages by swiping, with the arrow keys, or the arrows beside the page. Tap a word to start from it.</p>
       <p>While you recite, a word you seem to have missed or said differently gets a soft coral mark, an extra word a small dot, and a skipped ayah a bar. A mark goes away if you correct yourself. After Stop, the list shows the marks of that take; tap one to go to the word. In Revise, a marked word shows so you can see it. The recitation model downloads once, the first time you tap Recite.</p>
       <p class="warn">${NOTE}</p>
       <h3>Add to your home screen</h3>
       <p id="installHint">iPhone or iPad: tap Share, then Add to Home Screen. Android: open the browser menu and choose Install app.</p>
       <button id="installBtn" class="pill" hidden>Install app</button>
       <h3>Credits</h3>
-      <p>Text, page layout, translation, reciters and audio timing from Quran.com. Quran fonts provided by <a href="https://quran.foundation/" target="_blank" rel="noopener">Quran Foundation</a> (King Fahd Complex QCF V2). Listening, following and mistake marks: <a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa (tilawa.dev)</a>, on this device; models <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (trained on Tarteel's tlog, CC BY 4.0, and other open data), code MIT.</p>
+      <p>Text, page layout, translation, reciters and audio timing from Quran.com. Quran fonts provided by <a href="https://quran.foundation/" target="_blank" rel="noopener">Quran Foundation</a> (King Fahd Complex QCF V2). Listening, following and mistake marks: <a href="https://tilawa.dev" target="_blank" rel="noopener">Tilawa (tilawa.dev)</a>, on this device; models <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> (trained on Tarteel's tlog, CC BY 4.0, and other open data), code MIT. Daily review scheduling: <a href="https://github.com/open-spaced-repetition/ts-fsrs" target="_blank" rel="noopener">ts-fsrs</a> (FSRS, Open Spaced Repetition), MIT.</p>
     </div>
   </div>
 </section>
@@ -274,6 +288,15 @@ tlIdSel.onchange = () => {
 }
 sizeInput.oninput = () => { prefs.size = Number(sizeInput.value); store.set('qp.size', prefs.size); applyPrefs(); recenter() }
 reciterSel.onchange = () => { prefs.reciter = Number(reciterSel.value); store.set('qp.reciter', prefs.reciter) }
+{
+  const ret = $<HTMLInputElement>('#dRet'), mins = $<HTMLInputElement>('#dMin'), max = $<HTMLInputElement>('#dMax'), nw = $<HTMLInputElement>('#dNew')
+  const show = () => { ret.value = String(cards.settings.retention); $('#dRetOut').textContent = `${Math.round(cards.settings.retention * 100)}%`; mins.value = String(cards.settings.minutes); max.value = String(cards.settings.reviews); nw.value = String(cards.settings.newPerDay) }
+  show()
+  ret.oninput = () => { cards.settings.set('retention', Number(ret.value)); $('#dRetOut').textContent = `${Math.round(Number(ret.value) * 100)}%` }
+  mins.onchange = () => { cards.settings.set('minutes', Math.round(Number(mins.value))); show() }
+  max.onchange = () => { cards.settings.set('reviews', Math.round(Number(max.value))); show(); updateBadge() }
+  nw.onchange = () => { cards.settings.set('newPerDay', Math.round(Number(nw.value))); show(); updateBadge() }
+}
 
 // full screen is the reader's choice, never requested on its own
 const fsSupported = typeof (document.documentElement as any).requestFullscreen === 'function' && !!document.fullscreenEnabled
@@ -971,7 +994,7 @@ async function openTake(prepared: engine.Prepared | null) {
   const m = eng ?? (await engineMod())
   const seq = ++takeSeq
   const tk = new m.Take(t, passage, {
-    place: (w) => { if (seq === takeSeq) onTakePlace(w) },
+    place: (w, e) => { if (seq === takeSeq) { noteDrift(w, e); onTakePlace(w) } },
     state: (s) => { if (seq === takeSeq) onTakeState(s) },
     // the last decisions of a take that is closing still count
     checker: (e) => onChecker(e),
@@ -1011,6 +1034,8 @@ async function startRecite() {
   setMode('recite')
   clearSlips()
   heard.clear()
+  lastLocked = null
+  lockedRun = 0
   try {
     await openTake(prepared)
   } catch (e) {
@@ -1032,7 +1057,7 @@ async function stopRecite() {
   pending = null
   await restarting
   await t?.stop()
-  if (wasOpen) recordSlips(t)
+  if (wasOpen) { recordSlips(t); updateBadge(true) }
   if (wasOpen && modeNow() === 'idle') {
     const n = confirmedSlips().length
     setStatus(n ? 'Stopped. Marks are on the words.' : 'Stopped. No word mistakes were marked this take.')
@@ -1045,6 +1070,32 @@ function onTakeState(st: string) {
   takeState = st
   live.querySelector('span')!.textContent =
     st === 'locked' ? 'Following' : st === 'ambiguous' ? 'Narrowing down…' : st === 'acquiring' ? (prefs.source === 'find' ? 'Finding your place…' : 'Listening') : 'Listening'
+}
+
+// ---------- drifts into a similar passage (mutashabihat), for Daily's Twin cards ----------
+// Tilawa's own `relocated` (a slot-differing parallel span read as the other copy) is recorded as it is. A jump of the
+// locked place elsewhere (another surah, or more than an ayah away) after at least two words at the old place is
+// recorded only when the two ayahs share a run of 3+ words on Quran.com's text (cards.similar); otherwise it was a move.
+let lastLocked: engine.WordRef | null = null
+let lockedRun = 0
+function noteDrift(w: engine.WordRef, e: engine.PositionEvent) {
+  const dmode = prefs.memorize ? 'revise' as const : 'recite' as const
+  const rl = e.relocated
+  if (rl && (rl.from.surah !== rl.to.surah || rl.from.ayah !== rl.to.ayah)) {
+    slipStore.addDrift({ id: `R${Date.now().toString(36)}:${rl.from.surah}:${rl.from.ayah}:${rl.to.surah}:${rl.to.ayah}`, t: Date.now(), mode: dmode, from: { ...rl.from }, to: { ...rl.to }, source: 'relocated' })
+  }
+  const last = lastLocked
+  lastLocked = { ...w }
+  if (!last) { lockedRun = 1; return }
+  const near = w.surah === last.surah && w.ayah >= last.ayah - 0 && w.ayah <= last.ayah + 1
+  if (near) { lockedRun++; return }
+  const run = lockedRun
+  lockedRun = 1
+  if (run < 2) return
+  const from = { ...last }, to = { ...w }, t = Date.now()
+  void cards.similar(from, to).then((r) => {
+    if (r.ok) slipStore.addDrift({ id: `J${t.toString(36)}:${from.surah}:${from.ayah}:${to.surah}:${to.ayah}`, t, mode: dmode, from, to, source: 'jump' })
+  }).catch(() => {})
 }
 
 function onTakePlace(p: engine.WordRef) {
@@ -1310,8 +1361,8 @@ $('#srcPick').onchange = () => { if (mode === 'idle') setSource('pick') }
 $('#srcFind').onchange = () => { if (mode === 'idle') setSource('find') }
 setSource(prefs.source, false)
 
-startBtn.onclick = () => { if (learn.open) learn.hide(); void startRecite() }
-playBtn.onclick = () => { if (learn.open) learn.hide(); void startPlay() }
+startBtn.onclick = () => { if (learn.open) learn.hide(); if (daily.open) daily.hide(); void startRecite() }
+playBtn.onclick = () => { if (learn.open) learn.hide(); if (daily.open) daily.hide(); void startPlay() }
 
 // ---------- Learn: memorize a portion step by step (src/learn.ts) ----------
 const learnBtn = $<HTMLButtonElement>('#learnBtn')
@@ -1338,24 +1389,75 @@ const learn = initLearn($('#app'), {
   running: (on) => {
     document.body.classList.toggle('learning', on)
     void keepAwake(on)
-    if (!on) stats.save()
+    if (!on) { stats.save(); updateBadge(true) }
   },
+  openDaily: () => { void openDaily() },
+  dueDaily: () => cards.dueCount(),
 })
 learnBtn.onclick = async () => {
   if (learn.open) { learn.hide(); setStatus(''); return }
+  if (daily.running) return
   if (mode === 'play') stopPlay(); else if (mode === 'recite') await stopRecite()
+  if (daily.open) daily.hide()
   hideFirstNote()
   closeSheet()
   learn.show()
 }
+
+// ---------- Daily: FSRS recall cards from learned portions and slips (src/daily.ts, src/cards.ts) ----------
+const dailyBtn = $<HTMLButtonElement>('#dailyBtn')
+const daily = initDaily($('#app'), {
+  chapter: (n) => chapterById.get(n),
+  reciter: () => prefs.reciter,
+  loadModel: () => loadModel(),
+  status: setStatus,
+  shown: (on) => {
+    document.body.classList.toggle('learn-open', on)
+    dailyBtn.classList.toggle('on', on)
+    dailyBtn.setAttribute('aria-pressed', String(on))
+    if (!on) { fit(); if (prefs.view === 'flow') recenter() }
+  },
+  running: (on) => {
+    document.body.classList.toggle('learning', on)
+    void keepAwake(on)
+    if (!on) stats.save()
+  },
+  openLearn: (surah, ayah) => {
+    daily.hide()
+    learn.showAt(surah, ayah)
+  },
+  changed: () => updateBadge(),
+})
+/** The Daily badge: how many cards today's session would show. */
+function updateBadge(resync = false) {
+  const paint = () => {
+    const n = cards.dueCount()
+    const b = $('#dailyBadge')
+    b.hidden = n === 0
+    b.textContent = n > 99 ? '99+' : String(n)
+    dailyBtn.setAttribute('aria-label', n ? `Daily review cards, ${n} due` : 'Daily review cards')
+  }
+  paint()
+  if (resync) void cards.sync().then(paint).catch(() => {})
+}
+async function openDaily() {
+  if (learn.running) return
+  if (mode === 'play') stopPlay(); else if (mode === 'recite') await stopRecite()
+  if (learn.open) learn.hide()
+  hideFirstNote()
+  closeSheet()
+  daily.show()
+}
+dailyBtn.onclick = () => { if (daily.open) { daily.hide(); setStatus(''); return } void openDaily() }
 
 // ---------- Revise: words stay hidden until the reader's place reaches them (memorization) ----------
 // One tap arms it (or turns it off); it does not start the microphone. Recite then follows as usual.
 let reviseCounted = false
 function countRevise() { if (!reviseCounted) { reviseCounted = true; stats.reviseSession() } }
 reviseBtn.onclick = () => {
-  if (learn.running) return
+  if (learn.running || daily.running) return
   if (learn.open) learn.hide()
+  if (daily.open) daily.hide()
   prefs.memorize = !prefs.memorize
   store.set('qp.memo', prefs.memorize)
   applyPrefs()
@@ -1382,6 +1484,7 @@ setInterval(() => {
   if (mode === 'play' && !audio.paused) stats.addTime('listen', sec)
   else if (mode === 'recite' && take) stats.addTime('recite', sec)
   else if (learn.running) { const a = learn.activity(); if (a) stats.addTime(a, sec) }
+  else if (daily.running) { const a = daily.activity(); if (a) stats.addTime(a, sec) }
 }, 1000)
 window.addEventListener('pagehide', () => stats.save())
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') stats.save() })
@@ -1401,6 +1504,7 @@ function fmtDay(key: string) {
 }
 function renderStats() {
   const s = stats.summary()
+  const d = cards.summary()
   const body = $('#statsBody')
   const max = Math.max(60, ...s.week.map((d) => d.sec))
   const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!))
@@ -1421,8 +1525,18 @@ function renderStats() {
       <div><span>Revise sessions</span><b>${s.revise}</b></div>
       <div><span>Portions learned (Learn)</span><b>${slipStore.portions().length}</b></div>
       <div><span>Ayahs learned</span><b>${slipStore.portions().reduce((n, p) => n + p.toAyah - p.fromAyah + 1, 0)}</b></div>
-      <div><span>Due for review today</span><b>${slipStore.dueToday().length}</b></div>
     </div>
+    <h3>Daily</h3>
+    <div class="facts">
+      <div><span>Cards</span><b>${d.cards}</b></div>
+      <div><span>Due today</span><b>${d.due}</b></div>
+      <div><span>Due tomorrow</span><b>${d.tomorrow}</b></div>
+      <div><span>Reviews, last 7 days</span><b>${d.reviewsWeek}</b></div>
+      <div><span>Not yet started</span><b>${d.newCards}</b></div>
+      <div><span>Set aside to relearn in Learn</span><b>${d.leeches}</b></div>
+      <div><span>Pages recited in Daily</span><b>${d.pages}</b></div>
+    </div>
+    <p class="stats-note">A learning aid: what is due and when, so reviews come at the right time. It does not score you.</p>
     <h3>Surahs practised</h3>
     ${s.surahs.length ? `<ul class="slist">${s.surahs.map((x) => { const c = chapterById.get(x.surah); return `<li><span>${x.surah}. ${esc(c ? c.name : 'Surah')}</span><small>${fmtDay(x.last)}</small></li>` }).join('')}</ul>` : '<p class="stats-note">None yet. Tap Recite or Listen to begin.</p>'}
     <p class="stats-note">Kept only in this browser. It counts time and the place you reached, never how well you recited.</p>
@@ -1435,7 +1549,7 @@ function renderStats() {
   }
 }
 document.addEventListener('keydown', (e) => {
-  if (openSheet || e.ctrlKey || e.metaKey || e.altKey || learn.open) return
+  if (openSheet || e.ctrlKey || e.metaKey || e.altKey || learn.open || daily.open) return
   const t = e.target as HTMLElement
   if (t.closest('input, select, textarea')) return
   const k = e.key
@@ -1489,6 +1603,8 @@ async function boot() {
     }
     playBtn.disabled = false
     learnBtn.disabled = false
+    dailyBtn.disabled = false
+    updateBadge(true)
     if (prefs.view === 'flow') recenter()
   } catch (e) {
     frame.innerHTML = `<p class="loading" dir="ltr"></p>`

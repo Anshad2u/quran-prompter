@@ -8,7 +8,7 @@ const CONSTRAINTS: MediaStreamConstraints = {
 }
 
 const WORKLET = `class QpTap extends AudioWorkletProcessor {
-  process(inputs) { const c = inputs[0] && inputs[0][0]; if (c && c.length) this.port.postMessage(c.slice(0)); return true }
+  process(inputs) { const c = inputs[0] && inputs[0][0]; if (c && c.length) this.port.postMessage({ c: c.slice(0), t: currentTime }); return true }
 }
 registerProcessor('qp-tap', QpTap)`
 
@@ -20,8 +20,15 @@ export class OpenMic {
   private buf: Float32Array[] = []
   private n = 0
   private closed = false
-  /** Receives the samples (context rate) while a take is open; null between takes. */
-  target: ((pcm: Float32Array, rate: number) => void) | null = null
+  private _target: ((pcm: Float32Array, rate: number) => void) | null = null
+  private openedAt = 0
+  /** Receives the samples (context rate) while a take is open; null between takes. Samples captured before the take
+   * opened (queued while the page was busy, for example loading the model) are dropped, never passed on. */
+  get target() { return this._target }
+  set target(f: ((pcm: Float32Array, rate: number) => void) | null) {
+    this._target = f
+    if (f) { this.openedAt = this.ctx.currentTime; this.buf = []; this.n = 0 }
+  }
   /** Input level in dBFS, about every 40 ms, whether or not a take is open. */
   onLevel: ((db: number) => void) | null = null
 
@@ -44,24 +51,26 @@ export class OpenMic {
     const sink = this.ctx.createGain()
     sink.gain.value = 0
     sink.connect(this.ctx.destination)
-    const take = (c: Float32Array) => this.chunk(c)
+    const take = (c: Float32Array, t: number) => this.chunk(c, t)
     if (this.ctx.audioWorklet) {
       const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }))
       try { await this.ctx.audioWorklet.addModule(url) } finally { URL.revokeObjectURL(url) }
       const node = new AudioWorkletNode(this.ctx, 'qp-tap', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 })
-      node.port.onmessage = (e) => take(e.data as Float32Array)
+      node.port.onmessage = (e) => { const d = e.data as { c: Float32Array; t: number }; take(d.c, d.t) }
       src.connect(node); node.connect(sink)
       this.nodes = [src, node, sink]
     } else {
       const sp = this.ctx.createScriptProcessor(2048, 1, 1)
-      sp.onaudioprocess = (e) => take(new Float32Array(e.inputBuffer.getChannelData(0)))
+      sp.onaudioprocess = (e) => take(new Float32Array(e.inputBuffer.getChannelData(0)), e.playbackTime)
       src.connect(sp); sp.connect(sink)
       this.nodes = [src, sp, sink]
     }
     if (this.ctx.state !== 'running') await this.ctx.resume().catch(() => {})
   }
 
-  private chunk(c: Float32Array) {
+  private chunk(c: Float32Array, t: number) {
+    // captured before the open take began (a backlog delivered late): not the reader's answer
+    if (this._target && Number.isFinite(t) && t < this.openedAt - 0.02) return
     this.buf.push(c); this.n += c.length
     if (this.n < this.ctx.sampleRate * 0.04) return
     const all = new Float32Array(this.n)

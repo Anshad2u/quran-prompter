@@ -6,7 +6,7 @@
 // A slip is written only from a mistake Tilawa itself confirmed (its `checker` state `confirmed`); nothing here
 // judges recitation. Stats never read the slips: they are for review scheduling, not for scoring the reader.
 
-export type SlipMode = 'learn' | 'recite' | 'revise'
+export type SlipMode = 'learn' | 'recite' | 'revise' | 'daily'
 /** `hesitation` is part of the schema for later; Tilawa 2.1.0 does not report hesitations, so nothing writes it yet. */
 export type SlipKindRec = 'missed' | 'different' | 'extra' | 'skipped' | 'hesitation'
 
@@ -37,14 +37,29 @@ export interface Portion {
   reviews: { t: number; clean: boolean }[] // clean = no confirmed slip in the review
 }
 
-// minimal spaced review (Daily mode will replace it): 1, 3, 7, 14, 30 days; any slip in a review goes back to 1 day
+// The old minimal review (1, 3, 7, 14, 30 days) of v1.6. Since v1.7 Daily mode (FSRS, src/cards.ts) schedules reviews;
+// `stage`, `due` and `reviews` of a portion are kept as they were and read once, to migrate them into Daily's cards.
 export const REVIEW_DAYS = [1, 3, 7, 14, 30]
+
+/** The reader drifted from one place into a similar passage elsewhere (mutashabihat). Read by Daily for Twin cards. */
+export interface DriftRecord {
+  id: string
+  t: number
+  mode: SlipMode
+  /** Where the reader was (the last word tracked at the intended place). */
+  from: { surah: number; ayah: number; word: number }
+  /** Where the tracker found them next. */
+  to: { surah: number; ayah: number; word: number }
+  /** 'relocated': Tilawa's own PositionEvent.relocated (a slot-differing parallel span read as the other copy);
+   *  'jump': the locked place jumped elsewhere and the two ayahs share a run of at least 3 words (checked on Quran.com text). */
+  source: 'relocated' | 'jump'
+}
 
 const KEY = 'qp.slips'
 const MAX_SLIPS = 20000
 
-interface Data { v: 1; slips: SlipRecord[]; portions: Record<string, Portion> }
-const empty = (): Data => ({ v: 1, slips: [], portions: {} })
+interface Data { v: 1; slips: SlipRecord[]; portions: Record<string, Portion>; drifts?: DriftRecord[] }
+const empty = (): Data => ({ v: 1, slips: [], portions: {}, drifts: [] })
 
 function load(): Data {
   try {
@@ -79,6 +94,14 @@ export function removeTake(take: string) {
   if (data.slips.length !== n) save()
 }
 export const allSlips = (): readonly SlipRecord[] => data.slips
+export function addDrift(d: DriftRecord) {
+  const list = (data.drifts ??= [])
+  if (list.some((x) => x.id === d.id)) return
+  list.push(d)
+  if (list.length > 2000) data.drifts = list.slice(-2000)
+  save()
+}
+export const allDrifts = (): readonly DriftRecord[] => data.drifts ?? []
 
 export function learned(id: string, surah: number, fromAyah: number, toAyah: number) {
   const now = Date.now()

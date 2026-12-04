@@ -189,3 +189,20 @@ export async function loadPageTranslations(page: number, translation: number): P
   for (const m of maps) for (const [k, v] of m) if (!out.has(k)) out.set(k, v)
   return out
 }
+
+/** One ayah's words (Uthmani text, ayah-end marker left out) with the mushaf page each word is on (QCF V2). */
+export interface AWord { word: number; text: string; page: number; line: number }
+const ayahCache = new Map<string, Promise<AWord[]>>()
+export function loadAyahWords(surah: number, ayah: number): Promise<AWord[]> {
+  const k = `${surah}:${ayah}`
+  let p = ayahCache.get(k)
+  if (!p) {
+    p = get(`${API}/verses/by_key/${k}?words=true&word_fields=text_uthmani,code_v2,page_number,line_number`, `ayah ${k}`).then((d) => {
+      const ws = ((d.verse?.words ?? []) as any[]).filter((w) => w.char_type_name === 'word')
+      return ws.map((w, i) => ({ word: i + 1, text: String(w.text_uthmani ?? w.text ?? ''), page: Number(w.page_number), line: Number(w.line_number) }))
+    })
+    p.catch(() => ayahCache.delete(k))
+    ayahCache.set(k, p)
+  }
+  return p
+}

@@ -140,7 +140,7 @@ body:not(.active) .w { cursor: pointer; }
 
 /* ---------- bottom control bar ---------- */
 .dock { position: fixed; z-index: 20; left: 50%; bottom: 0; transform: translateX(-50%); width: 100%; max-width: 420px; padding: 8px max(10px, var(--sar)) calc(6px + var(--sab)) max(10px, var(--sal)); background: rgba(12,15,17,.94); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
-.controls { display: grid; grid-template-columns: 1fr 1fr auto 1fr; gap: 10px; align-items: center; justify-items: center; }
+.controls { display: grid; grid-template-columns: 1fr 1fr auto 1fr 1fr; gap: 6px; align-items: center; justify-items: center; }
 .ctl { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 100%; max-width: 92px; min-height: 58px; border: 0; border-radius: 16px; background: transparent; color: var(--text); padding: 4px 2px; }
 .ctl span { font-size: 11.5px; color: var(--muted); letter-spacing: .1px; }
 .ctl:active:not(:disabled) { background: var(--panel-2); }
@@ -404,3 +404,36 @@ body.learning .page-foot { height: 16px; }
 .lr-btns .pill { margin: 0; padding: 12px 8px; font-size: 14.5px; }
 .lr-btns .ok { border-color: #2c4a45; color: var(--done); }
 @media (min-width: 700px) { .lr-step { font-size: 50px; } .lr-step.long { font-size: 38px; } .lr-step.xl { font-size: 30px; } .lr-ctx { font-size: 20px; } }
+
+/* ---------- Daily (src/daily.ts) ---------- */
+.ctl { position: relative; }
+.ctl .badge { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font: 700 11px/18px system-ui, sans-serif; font-style: normal; text-align: center; }
+.dy-count { display: flex; align-items: baseline; gap: 8px; margin: 10px 2px 0; }
+.dy-count b { font-size: 40px; color: var(--now); font-weight: 700; }
+.dy-count span { color: var(--muted); font-size: 15px; }
+.dy-kind { color: var(--muted); font-size: 12.5px; text-transform: uppercase; letter-spacing: .4px; margin: 12px 2px 2px; text-align: center; }
+.dy-q { text-align: center; font-size: 17px; margin: 2px 4px 10px; }
+.dy-prompt { font-family: "Amiri Quran", "UthmanicHafs", serif; font-size: 24px; line-height: 2; text-align: center; color: var(--muted); margin: 0 0 8px; }
+.dy-prompt .lw.lit { color: var(--done); }
+.dy-prompt .lr-end { color: #d9b45f; font-size: .75em; padding: 0 .15em; }
+.dy-ans { margin-bottom: 6px; }
+.dy-ans.long { font-size: 31px; }
+.lr-step.lv-memory .lw.hint:not(.done):not(.rv) .fl { color: var(--now); }
+.lw.diff { background: #ffcf5a2a; box-shadow: 0 0 0 2px #ffcf5a66; }
+.dy-graded { text-align: center; margin: 8px 0 0; }
+.dy-result { font-size: 15px; margin: 6px 0 10px; color: var(--muted); }
+.dy-result b { color: var(--text); font-size: 18px; margin-right: 4px; }
+.dy-result[data-g="1"] b { color: var(--slip); }
+.dy-result[data-g="4"] b, .dy-result[data-g="3"] b { color: var(--done); }
+.dy-grades { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.dy-g { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 12px 4px; font-size: 14.5px; }
+.dy-g.on { border-color: var(--now); color: var(--now); font-weight: 650; }
+.dy-leech { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin: 10px 0 0; color: #c9c2b3; font-size: 13px; }
+.dy-btns { grid-template-columns: 1fr; }
+.daily-set { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 4px; display: flex; flex-direction: column; gap: 10px; }
+.daily-set h3 { font-size: 15px; margin: 8px 0 0; }
+.daily-set input[type=number] { font: inherit; font-size: 16px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; width: 100%; }
+.hint-note { color: var(--muted); font-size: 12.5px; margin: 0; }
+.daily .tiles { margin: 10px 0; }
+.daily .stats-note { margin: 8px 2px; }
+.daily .slist { margin-bottom: 4px; }
