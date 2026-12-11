@@ -22,7 +22,7 @@ type Model = Awaited<ReturnType<Client['model']>>
 const KEY = import.meta.env.VITE_QURANLAB_KEY as string | undefined
 const HEADS = ['log_probs', 'inter1_log_probs', 'timing_log_probs', 'attr_qalqalah', 'gem']
 const SET = 'strict'
-export const APP_VERSION = '1.9.0'
+export const APP_VERSION = '1.9.1'
 
 let client: Client | null = null
 let model: Model | null = null

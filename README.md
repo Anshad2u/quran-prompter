@@ -60,6 +60,7 @@ Automatic tajweed feedback can be wrong. It does not replace a qualified teacher
 - **One download.** About 55 MB the first time you turn it on (about 68 MB stored).
 - **Sharing is your choice.** After a few sessions Quran Lab's own sheet may ask whether to share recordings of your recitation with Quran Lab to improve its open models. Nothing is recorded for sharing unless you say yes; you can turn it off or delete what you shared in the Tajweed panel at any time.
 - **Analytics are always on** while the check is on: Quran Lab's SDK sends anonymous daily counts, durations and error reports, never audio, text, names or device identifiers.
+- Tilawa (2.3) would send anonymous usage counts to tilawa.dev by default; this app turns that off (`telemetry: false`).
 
 See the [privacy policy](https://anshad2u.github.io/quran-prompter/privacy.html).
 

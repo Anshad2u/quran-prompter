@@ -5,6 +5,7 @@ Quran Prompter follows the reader's place on the mushaf and gently marks word mi
 ## Engine (src/engine.ts)
 
 - Read Tilawa's own README, quickstart, API reference and CHANGELOG for the installed version before changing anything here; never guess the API. Upgrade to the npm `latest` tag deliberately and re-test.
+- `createTilawa({ telemetry: false })`: from 2.3.0 Tilawa sends anonymous usage counts to tilawa.dev by default; this app keeps it off so privacy.html stays true. Never remove it without updating privacy.html, README and the in-app notice. Tilawa's Pronunciation Mode (2.2+) is not used (it would be a second tajweed judge).
 - The engine module (code only) loads shortly after start-up so the first Recite tap can open the microphone inside the gesture (iOS); the model downloads only on the first Recite, with a one-time progress bar, and is then served from the browser's Cache API. `tier` is left to the SDK (`auto`: Lite on phones).
 - **Pick a passage** = `tilawa.startMemorization({ surah, fromAyah, toAyah })` from the reader's place to the end of that surah. When the reader finishes the surah, the take rolls on to the next surah with a new session; when the reader clearly recites elsewhere (another surah, or before the passage), or turns the page during a take, a new session starts at the new place.
 - **Find my place** = `tilawa.startFreeRecitation()`.

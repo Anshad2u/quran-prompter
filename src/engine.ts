@@ -25,7 +25,9 @@ let loading: Promise<Tilawa> | null = null
 
 export function loadEngine(onProgress: (stage: string, fraction: number, fromCache: boolean) => void): Promise<Tilawa> {
   if (tilawa) return Promise.resolve(tilawa)
-  loading ??= createTilawa({ onProgress: (p) => onProgress(p.stage, p.fraction, p.fromCache) })
+  // telemetry: false: Tilawa 2.3 sends anonymous usage counts to tilawa.dev unless an app turns it off; this app keeps
+  // its promise that Tilawa makes no network request beyond the model download (public/privacy.html)
+  loading ??= createTilawa({ telemetry: false, onProgress: (p) => onProgress(p.stage, p.fraction, p.fromCache) })
     .then((t) => (tilawa = t))
     .catch((e) => { loading = null; throw e })
   return loading
